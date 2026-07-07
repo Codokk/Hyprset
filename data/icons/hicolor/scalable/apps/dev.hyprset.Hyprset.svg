@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a2030"/>
+      <stop offset="1" stop-color="#0b0e14"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00e1ff"/>
+      <stop offset="1" stop-color="#0090ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <rect x="1" y="1" width="126" height="126" rx="27" fill="none"
+        stroke="#00c8ff" stroke-opacity=".15" stroke-width="2"/>
+  <!-- Slanted sliders, echoing the italic cut of the Hyprland wordmark -->
+  <g transform="skewX(-10) translate(12 0)" stroke-linecap="round">
+    <line x1="34" y1="40" x2="94" y2="40" stroke="#00c8ff"
+          stroke-opacity=".28" stroke-width="8"/>
+    <line x1="34" y1="64" x2="94" y2="64" stroke="#00c8ff"
+          stroke-opacity=".28" stroke-width="8"/>
+    <line x1="34" y1="88" x2="94" y2="88" stroke="#00c8ff"
+          stroke-opacity=".28" stroke-width="8"/>
+  </g>
+  <!-- Knobs sit outside the skew so they stay circular -->
+  <circle cx="83" cy="40" r="9" fill="url(#cyan)"/>
+  <circle cx="48.7" cy="64" r="9" fill="url(#cyan)"/>
+  <circle cx="62.5" cy="88" r="9" fill="url(#cyan)"/>
+</svg>

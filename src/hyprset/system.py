@@ -1,0 +1,360 @@
+"""Shell/hyprctl helpers, live wallpaper application, thumbnail cache."""
+
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import threading
+
+from gi.repository import Gdk, GdkPixbuf, GLib
+
+from .paths import HOME, THUMB_CACHE
+
+
+def sh(cmd: list, **kw):
+    """Run a command; a missing binary degrades to a returncode-127 result
+    instead of raising, so pages stay usable on minimal installs (no bluez,
+    no pactl, ...)."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(cmd, 127, "",
+                                           f"{cmd[0]}: not found")
+
+
+def run_async(work, callback=None, pool=None):
+    """Run work() off the main thread, then invoke callback(result) on the
+    GTK main loop — the one pattern for everything that blocks (nmcli,
+    pw-dump, ddcutil, thumbnail decoding). An exception in work() delivers
+    None, so callbacks must tolerate it. callback=None fires and forgets;
+    pool submits to an executor instead of spawning a thread, for work
+    that needs bounded concurrency."""
+    def runner():
+        try:
+            result = work()
+        except Exception:
+            result = None
+        if callback is None:
+            return
+
+        def deliver():
+            callback(result)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(deliver)
+
+    if pool is not None:
+        pool.submit(runner)
+    else:
+        threading.Thread(target=runner, daemon=True).start()
+
+
+# ── Hyprland options ─────────────────────────────────────────────────────────
+
+def get_option(key: str):
+    """Read a Hyprland option via `hyprctl -j getoption`.
+
+    Returns (kind, value) where kind is int/float/bool/str, or None when the
+    option doesn't exist in this Hyprland version (rows for it are skipped).
+    Gaps options report as css strings like "5 5 5 5" — collapsed to the
+    first int.
+    """
+    out = sh(["hyprctl", "-j", "getoption", key]).stdout
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return None
+    if "int" in data:
+        return ("int", int(data["int"]))
+    if "float" in data:
+        return ("float", float(data["float"]))
+    if "bool" in data:
+        return ("bool", bool(data["bool"]))
+    if "str" in data:
+        # Unset string options report the "[[EMPTY]]" placeholder
+        s = data["str"]
+        return ("str", "" if s == "[[EMPTY]]" else s)
+    if "css" in data:
+        try:
+            return ("int", int(str(data["css"]).split()[0]))
+        except (ValueError, IndexError):
+            return None
+    if "gradient" in data:
+        # "AARRGGBB [AARRGGBB ...] Ndeg" — parsed by colorwidgets
+        return ("gradient", data["gradient"])
+    return None
+
+
+class Raw(str):
+    """A pre-formatted Lua snippet; lua_value passes it through unquoted."""
+
+
+def lua_value(v) -> str:
+    if isinstance(v, Raw):
+        return str(v)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return f"{v:g}" if isinstance(v, float) else str(v)
+    return '"' + str(v).replace('"', '\\"') + '"'
+
+
+def apply_option_live(key: str, value):
+    """Temporarily apply one option to the running session via hl.config
+    (hl.device for "device[name]:option" keys). Lost on the next
+    reload/theme switch unless persisted to the theme."""
+    m = re.match(r"^device\[(.+)\]:(\w+)$", key)
+    if m:
+        sh(["hyprctl", "eval", "--",
+            f"hl.device({{ name = {lua_value(m.group(1))}, "
+            f"{m.group(2)} = {lua_value(value)} }})"])
+        return
+    inner = lua_value(value)
+    # Bracket-quote every part: keys like "col.active_border" aren't valid
+    # bare Lua identifiers.
+    for part in reversed(key.split(":")):
+        inner = f'{{ ["{part}"] = {inner} }}'
+    sh(["hyprctl", "eval", "--", f"hl.config({inner})"])
+
+
+def gradient_lua(colors: list, angle: int) -> Raw:
+    """hl.config gradient table from 'RRGGBBAA' hex strings + angle."""
+    cols = ", ".join(f'"rgba({c})"' for c in colors)
+    return Raw(f"{{ colors = {{ {cols} }}, angle = {int(angle)} }}")
+
+
+# ── Animations ───────────────────────────────────────────────────────────────
+
+def get_animations() -> tuple:
+    """(animations, beziers) from `hyprctl -j animations`, with internal
+    __* leaves filtered out. ([], []) when Hyprland isn't reachable."""
+    try:
+        anims, beziers = json.loads(sh(["hyprctl", "-j", "animations"]).stdout)
+    except (json.JSONDecodeError, ValueError):
+        return [], []
+    return ([a for a in anims if not a["name"].startswith("__")], beziers)
+
+
+def animation_lua(props: dict) -> Raw:
+    """hl.animation props table (no leaf) from enabled/speed/bezier/style;
+    empty bezier/style are omitted so the leaf keeps its inherited value."""
+    body = (f"enabled = {lua_value(bool(props['enabled']))}, "
+            f"speed = {props['speed']:g}")
+    if props.get("bezier"):
+        body += f", bezier = {lua_value(props['bezier'])}"
+    if props.get("style"):
+        body += f", style = {lua_value(props['style'])}"
+    return Raw("{ " + body + " }")
+
+
+def apply_animation_live(leaf: str, props: dict):
+    sh(["hyprctl", "eval", "--",
+        f"do local a = {animation_lua(props)} "
+        f"a.leaf = {lua_value(leaf)} hl.animation(a) end"])
+
+
+def curve_lua(points: tuple) -> Raw:
+    """Flat {x0, y0, x1, y1} table — the persisted bezier form."""
+    return Raw("{ %g, %g, %g, %g }" % tuple(points))
+
+
+def apply_curve_live(name: str, points: tuple):
+    x0, y0, x1, y1 = points
+    sh(["hyprctl", "eval", "--",
+        f"hl.curve({lua_value(name)}, {{ type = \"bezier\", "
+        f"points = {{ {{{x0:g}, {y0:g}}}, {{{x1:g}, {y1:g}}} }} }})"])
+
+
+def pick_color_async(callback):
+    """Screen color pick via hyprpicker (blocks until the user clicks);
+    callback('RRGGBB' | None) on the GTK main loop."""
+    def work():
+        out = sh(["hyprpicker", "-f", "hex", "-b"]).stdout
+        m = re.search(r"([0-9a-fA-F]{6})", out)
+        return m.group(1).upper() if m else None
+
+    run_async(work, callback)
+
+
+def apply_gesture_live(fingers: int, enabled: bool):
+    """Replace the horizontal workspace-swipe gesture in the running
+    session. Gestures can't be queried or updated in place, so any
+    3-5 finger horizontal gesture is unset before re-adding."""
+    lua = ("for f = 3, 5 do pcall(hl.gesture, { fingers = f, "
+           'direction = "horizontal", action = "unset" }) end')
+    if enabled:
+        lua += (f" hl.gesture({{ fingers = {fingers}, "
+                'direction = "horizontal", action = "workspace" })')
+    sh(["hyprctl", "eval", "--", lua])
+
+
+def apply_cursor_live(theme: str, size: int):
+    """setcursor covers Hyprland + hyprcursor apps; gsettings covers GTK."""
+    sh(["hyprctl", "setcursor", theme, str(size)])
+    sh(["gsettings", "set", "org.gnome.desktop.interface",
+        "cursor-theme", theme])
+    sh(["gsettings", "set", "org.gnome.desktop.interface",
+        "cursor-size", str(size)])
+
+
+# ── Wallpaper ────────────────────────────────────────────────────────────────
+
+def apply_wallpaper_live(path: str, animated: bool):
+    """Mirror switch-theme.sh's wallpaper section for the running session."""
+    subprocess.run(["pkill", "-SIGTERM", "mpvpaper"], capture_output=True)
+    if animated:
+        subprocess.Popen(["mpvpaper", "*", path, "--mpvpaper-opts=loop"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        try:
+            monitors = [m["name"] for m in
+                        json.loads(sh(["hyprctl", "-j", "monitors"]).stdout)]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            monitors = []
+        for m in monitors:
+            sh(["hyprctl", "hyprpaper", "wallpaper", f"{m},{path}"])
+        subprocess.Popen(
+            ["sh", "-c",
+             f"matugen image {shlex.quote(path)} --mode dark "
+             "--prefer saturation --quiet; pkill -SIGUSR1 kitty"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ── Palette extraction ───────────────────────────────────────────────────────
+
+def dominant_palette(path: str) -> dict:
+    """Derive PRI/SEC/ACC/ACC2/TXT/TXT2 (bare RRGGBB hex, conf.toml style)
+    from an image: the most frequent quantized color becomes the background,
+    the most saturated common colors become the accents. Pixbuf-only, so
+    safe to call from a worker thread; raises on unreadable files."""
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 96, 96, True)
+    data = pixbuf.get_pixels()
+    nc, stride = pixbuf.get_n_channels(), pixbuf.get_rowstride()
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+
+    counts = {}
+    for y in range(h):
+        row = y * stride
+        for x in range(w):
+            i = row + x * nc
+            key = (data[i] >> 4, data[i + 1] >> 4, data[i + 2] >> 4)
+            counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    total = w * h
+
+    def rgb(key):
+        return tuple(min(255, (v << 4) + 8) for v in key)
+
+    def dist(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+    def mix(c1, c2, t):
+        return tuple(round(a + (b - a) * t) for a, b in zip(c1, c2))
+
+    def vivid(exclude):
+        """Most saturated color that's still common and unlike `exclude`."""
+        best, score = None, 0.0
+        for key, n in ranked:
+            c = rgb(key)
+            if any(dist(c, e) < 90 for e in exclude):
+                continue
+            mx, mn = max(c), min(c)
+            sat = (mx - mn) / mx if mx else 0.0
+            s = sat * sat * (n / total) ** 0.5
+            if s > score:
+                best, score = c, s
+        return best
+
+    pri = rgb(ranked[0][0])
+    lum = (0.2126 * pri[0] + 0.7152 * pri[1] + 0.0722 * pri[2]) / 255
+    toward = (255, 255, 255) if lum < 0.5 else (0, 0, 0)
+    acc = vivid([pri]) or mix(pri, toward, 0.45)
+    acc2 = vivid([pri, acc]) or mix(acc, toward, 0.25)
+    sec = mix(pri, toward, 0.08)
+    txt = (242, 242, 242) if lum < 0.5 else (20, 20, 20)
+    txt2 = mix(txt, pri, 0.4)
+
+    return {k: "%02X%02X%02X" % c for k, c in
+            (("PRI", pri), ("SEC", sec), ("ACC", acc),
+             ("ACC2", acc2), ("TXT", txt), ("TXT2", txt2))}
+
+
+# ── Thumbnails ───────────────────────────────────────────────────────────────
+# The wallpaper collections include 6K/12MB images; decoding them on the GTK
+# main thread froze the app for seconds. Decode once at thumbnail width in a
+# worker pool, cache the result on disk keyed by path+mtime, and deliver a
+# Gdk.Texture back on the main loop.
+
+_thumb_pool = None
+
+
+def _pool():
+    global _thumb_pool
+    if _thumb_pool is None:
+        _thumb_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(4, os.cpu_count() or 2),
+            thread_name_prefix="thumb")
+    return _thumb_pool
+
+
+def _thumb_file(path: str, width: int) -> str:
+    """Ensure the cached thumbnail PNG exists; worker-thread safe (no GTK
+    widgets touched, atomic rename guards concurrent generation)."""
+    mtime = int(os.stat(path).st_mtime)
+    key = hashlib.sha1(f"{path}|{mtime}|{width}".encode()).hexdigest()
+    cached = os.path.join(THUMB_CACHE, f"{key}.png")
+    if not os.path.isfile(cached):
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, -1, True)
+        os.makedirs(THUMB_CACHE, exist_ok=True)
+        tmp = f"{cached}.tmp{os.getpid()}-{key[:8]}"
+        pixbuf.savev(tmp, "png", [], [])
+        os.replace(tmp, cached)
+    return cached
+
+
+def thumb_texture(path: str, width: int = 480):
+    """Synchronous variant — only cheap when the thumb is already cached."""
+    try:
+        return Gdk.Texture.new_from_filename(_thumb_file(path, width))
+    except Exception:
+        return None
+
+
+def thumb_texture_async(path: str, callback, width: int = 480):
+    """Decode + cache in the shared worker pool, then invoke
+    callback(texture|None) on the GTK main loop. Callback should tolerate
+    None (unreadable file)."""
+    def deliver(cached):
+        tex = None
+        if cached:
+            try:
+                tex = Gdk.Texture.new_from_filename(cached)
+            except Exception:
+                tex = None
+        callback(tex)
+
+    run_async(lambda: _thumb_file(path, width), deliver, pool=_pool())
+
+
+# ── Desktop apps ─────────────────────────────────────────────────────────────
+
+def list_browsers() -> list:
+    """Browser .desktop ids from the applications dirs."""
+    found = []
+    for base in ("/usr/share/applications",
+                 os.path.join(HOME, ".local/share/applications")):
+        if not os.path.isdir(base):
+            continue
+        for fn in sorted(os.listdir(base)):
+            if not fn.endswith(".desktop"):
+                continue
+            try:
+                content = open(os.path.join(base, fn)).read()
+            except OSError:
+                continue
+            if "WebBrowser" in content and fn not in found:
+                found.append(fn)
+    return found

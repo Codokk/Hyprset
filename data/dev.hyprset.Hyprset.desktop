@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hyprset
+GenericName=Settings
+Comment=Settings for your Hyprland desktop
+Exec=hyprset
+Icon=dev.hyprset.Hyprset
+Terminal=false
+Categories=Settings;DesktopSettings;GTK;
+Keywords=hyprland;settings;theme;wallpaper;display;monitor;input;
+StartupWMClass=dev.hyprset.Hyprset

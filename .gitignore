@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[co]
+*.egg-info/
+dist/
+build/
+
+# makepkg output (always build with BUILDDIR outside the tree)
+/pkg/
+*.pkg.tar.*
+
+# Claude Code local state
+.claude/settings.local.json
+
+# Editor/misc
+*.swp
+.DS_Store
