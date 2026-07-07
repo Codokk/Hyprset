@@ -501,26 +501,41 @@ class NetworkingPage(Gtk.Box):
         row.add_suffix(btn)
         return row
 
+    # nmcli writes (connect/disconnect/up/down) can block for seconds, so
+    # they all run through run_async; the completion callback (already on
+    # the main loop) toasts and refreshes instead of a guessed timer.
+
     def _disconnect_wifi(self, name):
-        sh(["nmcli", "connection", "down", name])
-        self.win.toast(f'Disconnected from "{name}"')
-        GLib.timeout_add(800, self._refresh_wifi)
+        def done(r):
+            self.win.toast(f'Disconnected from "{name}"'
+                           if r and r.returncode == 0
+                           else f'Could not disconnect "{name}"')
+            self._refresh_wifi()
+
+        run_async(lambda: sh(["nmcli", "connection", "down", name]), done)
 
     def _forget_wifi(self, name):
-        r = sh(["nmcli", "connection", "delete", name])
-        self.win.toast(f'Forgot "{name}"' if r.returncode == 0
-                       else f'Could not forget "{name}"')
-        GLib.timeout_add(800, self._refresh_wifi)
+        def done(r):
+            self.win.toast(f'Forgot "{name}"' if r and r.returncode == 0
+                           else f'Could not forget "{name}"')
+            self._refresh_wifi()
+
+        run_async(lambda: sh(["nmcli", "connection", "delete", name]), done)
 
     def _connect_wifi(self, ssid, net):
-        r = sh(["nmcli", "dev", "wifi", "connect", ssid])
-        if r.returncode == 0:
-            self.win.toast(f'Connected to "{ssid}"')
-            GLib.timeout_add(800, self._refresh_wifi)
-        elif net["security"] not in ("", "--"):
-            self._ask_password(ssid)
-        else:
-            self.win.toast(f'Could not connect to "{ssid}"')
+        self.win.toast(f'Connecting to "{ssid}"…')
+
+        def done(r):
+            if r and r.returncode == 0:
+                self.win.toast(f'Connected to "{ssid}"')
+                self._refresh_wifi()
+            elif net["security"] not in ("", "--"):
+                self._ask_password(ssid)
+            else:
+                self.win.toast(f'Could not connect to "{ssid}"')
+
+        run_async(lambda: sh(["nmcli", "dev", "wifi", "connect", ssid]),
+                  done)
 
     def _ask_password(self, ssid):
         dialog = Adw.MessageDialog(
@@ -539,17 +554,20 @@ class NetworkingPage(Gtk.Box):
         dialog.set_response_appearance("connect",
                                        Adw.ResponseAppearance.SUGGESTED)
 
+        def done(r):
+            self.win.toast(f'Connected to "{ssid}"'
+                           if r and r.returncode == 0
+                           else f'Wrong password for "{ssid}"')
+            self._refresh_wifi()
+
         def on_response(d, resp):
             if resp == "connect":
                 password = pw.get_text()
                 if password:
-                    r = sh(["nmcli", "dev", "wifi", "connect", ssid,
-                            "password", password])
-                    if r.returncode == 0:
-                        self.win.toast(f'Connected to "{ssid}"')
-                    else:
-                        self.win.toast(f'Wrong password for "{ssid}"')
-                    GLib.timeout_add(800, self._refresh_wifi)
+                    self.win.toast(f'Connecting to "{ssid}"…')
+                    run_async(
+                        lambda: sh(["nmcli", "dev", "wifi", "connect",
+                                    ssid, "password", password]), done)
             d.destroy()
 
         dialog.connect("response", on_response)
@@ -586,25 +604,31 @@ class NetworkingPage(Gtk.Box):
         if self._loading:
             return
         up = row.get_active()
-        r = sh(["nmcli", "--wait", "15", "connection",
-                "up" if up else "down", name])
-        if r.returncode == 0:
-            self.win.toast(f'"{name}" '
-                           + ("connected" if up else "disconnected"))
-        else:
+        row.set_sensitive(False)
+
+        def done(r):
+            row.set_sensitive(True)
+            if r and r.returncode == 0:
+                self.win.toast(f'"{name}" '
+                               + ("connected" if up else "disconnected"))
+                return
             self._loading = True
             row.set_active(not up)
             self._loading = False
-            err = r.stderr.strip().splitlines()
+            err = r.stderr.strip().splitlines() if r else []
             self.win.toast(err[-1] if err else f'Could not change "{name}"')
+
+        run_async(lambda: sh(["nmcli", "--wait", "15", "connection",
+                              "up" if up else "down", name]), done)
 
     # ── Bluetooth ─────────────────────────────────────────────────────────────
 
     def _toggle_bluetooth(self, row, _):
         if self._loading:
             return
-        sh(["bluetoothctl", "power", "on" if row.get_active() else "off"])
-        GLib.timeout_add(600, self._refresh_bt)
+        run_async(lambda: sh(["bluetoothctl", "power",
+                              "on" if row.get_active() else "off"]),
+                  lambda _r: self._refresh_bt())
 
     def _refresh_bt(self):
         def work():
@@ -625,11 +649,15 @@ class NetworkingPage(Gtk.Box):
             self._bt_list.append(row)
 
     def _bt_connect(self, addr):
-        r = sh(["bluetoothctl", "connect", addr])
-        self.win.toast(
-            "Bluetooth device connected"
-            if r.returncode == 0
-            else "Connection failed \u2014 try overskride for details")
+        self.win.toast("Connecting Bluetooth device\u2026")
+
+        def done(r):
+            self.win.toast(
+                "Bluetooth device connected"
+                if r and r.returncode == 0
+                else "Connection failed \u2014 try overskride for details")
+
+        run_async(lambda: sh(["bluetoothctl", "connect", addr]), done)
 
     def _open_overskride(self):
         try:

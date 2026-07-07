@@ -10,7 +10,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from ..colorwidgets import ColorRow, GradientRow
 from ..confs import active_theme, write_hypr_settings
-from ..system import apply_option_live, get_option, lua_value, sh
+from ..system import apply_option_live, get_options, lua_value, sh
 
 
 class SchemaSettingsPage(Gtk.Box):
@@ -22,6 +22,12 @@ class SchemaSettingsPage(Gtk.Box):
         self.pending = {}   # option key -> python value
         self.rows = {}      # option key -> (row, kind, extra)
         self._loading = False
+        # Prefetch every option the declarative schema entries need in one
+        # hyprctl spawn; callable (custom) groups batch their own keys on
+        # first use through _add_rows.
+        self._opt_cache = get_options(
+            [opt[0] for entry in schema if not callable(entry)
+             for opt in entry[2]])
 
         bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
                       margin_start=16, margin_end=16)
@@ -70,9 +76,13 @@ class SchemaSettingsPage(Gtk.Box):
     def _add_rows(self, group, options):
         """Build rows for schema option tuples into `group`; options this
         Hyprland build doesn't know are skipped. Returns the count added."""
+        missing = [key for key, *_rest in options
+                   if key not in self._opt_cache]
+        if missing:
+            self._opt_cache.update(get_options(missing))
         added = 0
         for key, label, subtitle, kind, extra in options:
-            current = get_option(key)
+            current = self._opt_cache[key]
             if current is None:
                 continue
             row = self._make_row(key, label, subtitle, kind, extra,
@@ -208,8 +218,9 @@ class SchemaSettingsPage(Gtk.Box):
 
     def _refresh_values(self):
         self._loading = True
+        fresh = get_options(list(self.rows))
         for key, (row, kind, extra) in self.rows.items():
-            current = get_option(key)
+            current = fresh.get(key)
             if current is None:
                 continue
             self._set_row_value(row, kind, extra, current[1])

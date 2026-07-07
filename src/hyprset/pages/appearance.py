@@ -7,14 +7,10 @@ from gi.repository import Adw, Gtk, Pango
 
 from ..hypr_schema import HYPRLAND_SCHEMA
 from ..paths import HOME
-from ..system import sh
+from ..system import gsettings_interface, sh
 from .settings_base import SchemaSettingsPage
 
 INTERFACE = "org.gnome.desktop.interface"
-
-
-def _gsetting(key: str) -> str:
-    return sh(["gsettings", "get", INTERFACE, key]).stdout.strip().strip("'")
 
 
 def _list_gtk_themes() -> list:
@@ -60,13 +56,15 @@ def _list_icon_themes() -> list:
 
 class AppearancePage(SchemaSettingsPage):
     def __init__(self, win):
+        gs = gsettings_interface()
+
         dark_group = Adw.PreferencesGroup(
             title="Color Scheme",
             description="Sets the system color scheme "
                         "(GTK apps follow via the desktop portal).")
         dark_row = Adw.SwitchRow(title="Dark mode",
                                  subtitle="prefer-dark color scheme")
-        dark_row.set_active(_gsetting("color-scheme") != "prefer-light")
+        dark_row.set_active(gs.get("color-scheme") != "prefer-light")
         dark_group.add(dark_row)
 
         gtk_group = Adw.PreferencesGroup(
@@ -75,17 +73,17 @@ class AppearancePage(SchemaSettingsPage):
                         "immediately, independent of the Hyprland theme).")
         theme_row = self._theme_combo("GTK theme", "Legacy GTK 3 apps",
                                       _list_gtk_themes(),
-                                      _gsetting("gtk-theme"))
+                                      gs.get("gtk-theme", ""))
         gtk_group.add(theme_row)
         icon_row = self._theme_combo("Icon theme", None,
                                      _list_icon_themes(),
-                                     _gsetting("icon-theme"))
+                                     gs.get("icon-theme", ""))
         gtk_group.add(icon_row)
         font_row, font_btn = self._font_row("Interface font",
-                                            _gsetting("font-name"))
+                                            gs.get("font-name", ""))
         gtk_group.add(font_row)
-        mono_row, mono_btn = self._font_row("Monospace font",
-                                            _gsetting("monospace-font-name"))
+        mono_row, mono_btn = self._font_row(
+            "Monospace font", gs.get("monospace-font-name", ""))
         gtk_group.add(mono_row)
 
         super().__init__(win, HYPRLAND_SCHEMA,

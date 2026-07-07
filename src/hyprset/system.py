@@ -54,19 +54,10 @@ def run_async(work, callback=None, pool=None):
 
 # ── Hyprland options ─────────────────────────────────────────────────────────
 
-def get_option(key: str):
-    """Read a Hyprland option via `hyprctl -j getoption`.
-
-    Returns (kind, value) where kind is int/float/bool/str, or None when the
-    option doesn't exist in this Hyprland version (rows for it are skipped).
-    Gaps options report as css strings like "5 5 5 5" — collapsed to the
-    first int.
-    """
-    out = sh(["hyprctl", "-j", "getoption", key]).stdout
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
-        return None
+def _parse_option(data: dict):
+    """(kind, value) from one getoption JSON reply, or None for shapes we
+    don't handle. Gaps options report as css strings like "5 5 5 5" —
+    collapsed to the first int."""
     if "int" in data:
         return ("int", int(data["int"]))
     if "float" in data:
@@ -86,6 +77,71 @@ def get_option(key: str):
         # "AARRGGBB [AARRGGBB ...] Ndeg" — parsed by colorwidgets
         return ("gradient", data["gradient"])
     return None
+
+
+def get_option(key: str):
+    """Read one Hyprland option via `hyprctl -j getoption`.
+
+    Returns (kind, value) where kind is int/float/bool/str/gradient, or
+    None when the option doesn't exist in this Hyprland version (rows for
+    it are skipped). For many options at once use get_options() — one
+    hyprctl spawn instead of one per key.
+    """
+    out = sh(["hyprctl", "-j", "getoption", key]).stdout
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return None
+    return _parse_option(data)
+
+
+def get_options(keys: list) -> dict:
+    """{key: (kind, value) | None} for many options in ONE hyprctl spawn.
+
+    Uses `hyprctl --batch`; replies are concatenated JSON objects that each
+    carry their own "option" name (unknown options answer with plain text,
+    which the scan skips). Spawning hyprctl per row made the schema pages
+    take over a second to build."""
+    results = {k: None for k in keys}
+    if not keys:
+        return results
+    batch = "; ".join(f"getoption {k}" for k in keys)
+    out = sh(["hyprctl", "-j", "--batch", batch]).stdout or ""
+    dec = json.JSONDecoder()
+    matched = False
+    i = 0
+    while True:
+        j = out.find("{", i)
+        if j < 0:
+            break
+        try:
+            data, i = dec.raw_decode(out, j)
+        except json.JSONDecodeError:
+            i = j + 1
+            continue
+        key = data.get("option") if isinstance(data, dict) else None
+        if key in results:
+            results[key] = _parse_option(data)
+            matched = True
+    if not matched:
+        # hyprctl build without --batch or "option" fields: fall back to
+        # the slow one-spawn-per-key path rather than dropping every row.
+        return {k: get_option(k) for k in keys}
+    return results
+
+
+def gsettings_interface() -> dict:
+    """All org.gnome.desktop.interface keys in one gsettings spawn
+    (string values unquoted). Pages read several keys at build time;
+    one `list-recursively` beats a `get` per key."""
+    out = sh(["gsettings", "list-recursively",
+              "org.gnome.desktop.interface"]).stdout
+    values = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            values[parts[1]] = parts[2].strip().strip("'")
+    return values
 
 
 class Raw(str):

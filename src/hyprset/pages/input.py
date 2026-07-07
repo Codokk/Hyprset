@@ -16,7 +16,8 @@ from gi.repository import Adw, GLib, Gtk
 from ..confs import active_theme, read_hypr_settings
 from ..hypr_schema import (ACCEL_PROFILES, CURSOR_OPTIONS, GESTURE_OPTIONS,
                            INPUT_SCHEMA)
-from ..system import (apply_cursor_live, apply_gesture_live, get_option, sh)
+from ..system import (apply_cursor_live, apply_gesture_live, get_option,
+                      gsettings_interface, sh)
 from .settings_base import SchemaSettingsPage
 
 XKB_RULES = "/usr/share/X11/xkb/rules/evdev.xml"
@@ -110,11 +111,10 @@ def _saved_devices(theme: str) -> dict:
 
 def _current_cursor():
     """(theme, size) from gsettings — the closest thing to a live query."""
-    theme = sh(["gsettings", "get", "org.gnome.desktop.interface",
-                "cursor-theme"]).stdout.strip().strip("'")
+    gs = gsettings_interface()
+    theme = gs.get("cursor-theme", "")
     try:
-        size = int(sh(["gsettings", "get", "org.gnome.desktop.interface",
-                       "cursor-size"]).stdout.strip())
+        size = int(gs.get("cursor-size", ""))
     except ValueError:
         size = 24
     return theme or os.environ.get("HYPRCURSOR_THEME", "Adwaita"), size
