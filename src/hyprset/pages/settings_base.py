@@ -3,7 +3,7 @@
 Every change is applied to the running session immediately (hl.config via
 hyprctl eval) but is TEMPORARY — a reload or theme switch restores the
 config. "Update Theme" persists the changed values into the active theme's
-hypr-settings.conf, which techeron/theme.lua applies on every load.
+hypr-settings.conf, which the Hyprland config applies on every load.
 """
 
 from gi.repository import Adw, GLib, Gtk

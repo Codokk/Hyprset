@@ -15,7 +15,7 @@ import subprocess
 import time
 
 from .confs import read_conf
-from .paths import ACTIVE_FILE, HOME, TECHOS, THEMES_DIR
+from .paths import ACTIVE_FILE, DATA_DIR, HOME, THEMES_DIR
 
 
 class SwitchError(Exception):
@@ -111,7 +111,7 @@ def _apply_sounds(tdir: str, env: dict):
     """Repoint the stable .active-sounds symlink (used by play-sound.sh and
     the swaync notification-sound script) at this theme's sounds dir."""
     sounds = os.path.join(tdir, "sounds")
-    link = os.path.join(TECHOS, ".active-sounds")
+    link = os.path.join(DATA_DIR, ".active-sounds")
     tmp = link + ".tmp"
     try:
         if os.path.isdir(sounds):
@@ -123,7 +123,7 @@ def _apply_sounds(tdir: str, env: dict):
             os.remove(link)
     except OSError:
         pass
-    play = os.path.join(TECHOS, "scripts", "play-sound.sh")
+    play = os.path.join(DATA_DIR, "scripts", "play-sound.sh")
     if os.access(play, os.X_OK):
         _spawn([play, "switch"], env)
 
@@ -135,7 +135,7 @@ def _apply_swaync(tdir: str, env: dict):
         return
     dst = os.path.join(HOME, ".config", "swaync")
     os.makedirs(dst, exist_ok=True)
-    shared = os.path.join(TECHOS, "config", "swaync", "config.json")
+    shared = os.path.join(DATA_DIR, "config", "swaync", "config.json")
     if os.path.isfile(shared):
         shutil.copy(shared, os.path.join(dst, "config.json"))
     for fn in ("config.json", "style.css"):
@@ -162,7 +162,7 @@ def switch(theme: str, notify: bool = True):
     _apply_wallpaper(tdir, conf, env)
     _apply_waybar(tdir, env)
 
-    # Record the active theme, then reload: techeron/theme.lua picks up
+    # Record the active theme, then reload: the Hyprland config picks up
     # the theme's hypr-conf.lua as part of the config load. A full reload
     # (not eval) drops the previous theme's binds and rules instead of
     # accumulating them.

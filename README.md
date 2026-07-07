@@ -42,6 +42,30 @@ BUILDDIR=/tmp/hyprset-build makepkg -si
 
 Installs the `hyprset` launcher, desktop entry, and icon system-wide.
 
+### Configuration
+
+Hyprset keeps its data (themes, active theme, defaults, dock profiles)
+under `~/.config/hypr/hyprset/` and its thumbnail cache under
+`~/.cache/hyprset/`. Every location can be overridden in
+`~/.config/hypr/hyprset.toml`:
+
+```toml
+[paths]
+# Root for themes/, .active-theme, defaults.conf, docks.json.
+# Overriding only this relocates the whole tree — file names inside
+# stay the same, so pointing it at an existing directory just works.
+data = "~/.config/hypr/hyprset"
+
+# Optional per-item overrides (defaults derive from `data`):
+# themes = "..."
+# active_theme = "..."
+# defaults = "..."
+# docks = "..."
+# cache = "~/.cache/hyprset/thumbs"
+```
+
+`XDG_CONFIG_HOME`/`XDG_CACHE_HOME` are honored for all defaults.
+
 ### Installing (pip)
 
 ```sh

@@ -1,4 +1,4 @@
-"""Reading/writing TechOS config files (conf.toml, defaults.conf,
+"""Reading/writing Hyprset config files (conf.toml, defaults.conf,
 per-theme hypr-settings.conf, docks.json)."""
 
 import json
@@ -42,7 +42,7 @@ def write_conf_wallpaper(theme: str, path: str, animated: bool):
     try:
         lines = open(conf_path).readlines()
     except OSError:
-        lines = ["# TechOS Configuration File\n", "[Wallpaper]\n"]
+        lines = ["# Hyprset theme configuration\n", "[Wallpaper]\n"]
     wp_type = "Animated" if animated else "Static"
     out, saw_wp, saw_type = [], False, False
     for ln in lines:
@@ -74,7 +74,7 @@ def write_conf_palette(theme: str, colors: dict):
     try:
         lines = open(conf_path).readlines()
     except OSError:
-        lines = ["# TechOS Configuration File\n"]
+        lines = ["# Hyprset theme configuration\n"]
     remaining = dict(colors)
     out, section, colors_end = [], "", None
     for ln in lines:
@@ -126,15 +126,14 @@ def read_defaults() -> dict:
 
 def write_defaults(d: dict):
     with open(DEFAULTS_FILE, "w") as f:
-        f.write("# TechOS default applications "
-                "(read by techeron/configuration.lua)\n")
+        f.write("# Default applications written by Hyprset\n")
         for k, v in d.items():
             f.write(f"{k}={v}\n")
 
 
 # ── Per-theme Hyprland overrides ─────────────────────────────────────────────
 # Written by the Hyprland settings page on "Update Theme"; applied by
-# techeron/theme.lua after the theme's hypr-conf.lua on every (re)load.
+# the Hyprland config after the theme's hypr-conf.lua on every (re)load.
 # Format: one "section:sub:option=value" per line, hyprctl-style keys.
 
 def hypr_settings_path(theme: str) -> str:
@@ -162,16 +161,16 @@ def write_hypr_settings(theme: str, updates: dict):
     values.update(updates)
     with open(hypr_settings_path(theme), "w") as f:
         f.write("# Hyprland overrides written by Hyprset\n")
-        f.write("# Applied by techeron/theme.lua after the theme's "
+        f.write("# Applied by the Hyprland config after the theme's "
                 "hypr-conf.lua\n")
         for k in sorted(values):
             f.write(f"{k}={values[k]}\n")
 
 
 # ── Per-theme monitor configuration ──────────────────────────────────────────
-# Written by the Displays page on "Persist".  Add the line
-#   source = ~/.config/techos/themes/<theme>/monitors.conf
-# to your hyprland.conf (or hypr-conf.lua) to apply these on every load.
+# Written by the Displays page on "Persist".  Source
+#   <themes dir>/<theme>/monitors.conf
+# from your hyprland.conf (or hypr-conf.lua) to apply these on every load.
 
 def monitor_conf_path(theme: str) -> str:
     return os.path.join(THEMES_DIR, theme, "monitors.conf")
