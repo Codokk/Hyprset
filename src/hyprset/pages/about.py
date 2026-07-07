@@ -5,9 +5,9 @@ import subprocess
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from .. import __version__ as VERSION
 from ..onboarding import OnboardingWindow
 
-VERSION = "0.1.0"
 LOGO = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..",
     "data", "icons", "hicolor", "scalable", "apps",

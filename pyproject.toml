@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hyprset"
-version = "0.1.0"
+dynamic = ["version"]
 description = "All-in-one settings manager for the Hyprland ecosystem (GTK4/libadwaita)"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "cmkrist", email = "codokk101@gmail.com" }]
 keywords = ["hyprland", "wayland", "settings", "gtk4", "libadwaita"]
@@ -28,6 +28,9 @@ Issues = "https://github.com/Codokk/hyprset/issues"
 
 [project.scripts]
 hyprset = "hyprset.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hyprset.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

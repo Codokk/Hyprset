@@ -11,7 +11,9 @@
 # the release PKGBUILD — makepkg extracts into $BUILDDIR/src anyway).
 
 pkgname=hyprset
-pkgver=0.1.0
+# Version: __init__.py
+# NOTE: MUST SET VERSION MANUALLY BEFORE PUSH TO AUR, OR THE AUR WILL NOT UPDATE!
+pkgver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/hyprset/__init__.py)
 pkgrel=1
 pkgdesc="All-in-one settings manager for the Hyprland ecosystem (GTK4/libadwaita)"
 arch=('any')
