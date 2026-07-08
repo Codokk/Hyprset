@@ -6,6 +6,7 @@ locally when no app is up (keybinds and TTYs don't need the GUI).
     hyprset theme switch NAME     apply a theme to the session
     hyprset theme list            list installed themes
     hyprset theme active          print the active theme
+    hyprset --version             print the Hyprset version
 """
 
 import sys
@@ -23,6 +24,11 @@ def main(argv=None):
 
     if argv[0] in ("-h", "--help", "help"):
         print(USAGE.strip("\n"))
+        return 0
+
+    if argv[0] in ("-v", "--version", "version"):
+        from . import __version__
+        print(f"hyprset {__version__}")
         return 0
 
     if argv[0] != "theme":

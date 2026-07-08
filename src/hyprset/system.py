@@ -13,10 +13,10 @@ import re
 import threading
 import traceback
 
-from gi.repository import Gdk, GdkPixbuf, GLib
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib
 
 from . import shell
-from .paths import HOME, THUMB_CACHE
+from .paths import THUMB_CACHE
 from .shell import sh  # noqa: F401 — re-export for the pages
 
 
@@ -380,20 +380,57 @@ def thumb_texture_async(path: str, callback, width: int = 480):
 
 # ── Desktop apps ─────────────────────────────────────────────────────────────
 
+def desktop_app(desktop_id: str):
+    """DesktopAppInfo for an id, or None — .new() raises on a missing id."""
+    try:
+        return Gio.DesktopAppInfo.new(desktop_id)
+    except TypeError:
+        return None
+
+
+def first_app(candidates: list):
+    """The first candidate .desktop id that is actually installed."""
+    for cid in candidates:
+        app = desktop_app(cid)
+        if app is not None:
+            return app
+    return None
+
+
+def app_for_command(cmd: str):
+    """Resolve a bare binary name (kitty, thunar) to its .desktop app."""
+    if not cmd:
+        return None
+    app = desktop_app(cmd + ".desktop")
+    if app is not None:
+        return app
+    for a in Gio.AppInfo.get_all():
+        ex = a.get_executable()
+        if ex and os.path.basename(ex) == cmd:
+            return a
+    return None
+
+
+def set_default_app(app, mimes: list):
+    """Make `app` the default handler for every type in `mimes`;
+    best-effort (None app or an unwritable mimeapps.list is a no-op)."""
+    if app is None:
+        return
+    for m in mimes:
+        try:
+            app.set_as_default_for_type(m)
+        except GLib.Error:
+            pass
+
+
 def list_browsers() -> list:
-    """Browser .desktop ids from the applications dirs."""
+    """Browser .desktop ids: apps registered for the http(s) URL schemes,
+    via Gio so every XDG data dir counts (including Flatpak exports, which
+    the old directory scan missed)."""
     found = []
-    for base in ("/usr/share/applications",
-                 os.path.join(HOME, ".local/share/applications")):
-        if not os.path.isdir(base):
-            continue
-        for fn in sorted(os.listdir(base)):
-            if not fn.endswith(".desktop"):
-                continue
-            try:
-                content = open(os.path.join(base, fn)).read()
-            except OSError:
-                continue
-            if "WebBrowser" in content and fn not in found:
-                found.append(fn)
-    return found
+    for ctype in ("x-scheme-handler/https", "x-scheme-handler/http"):
+        for app in Gio.AppInfo.get_all_for_type(ctype):
+            aid = app.get_id()
+            if aid and aid not in found:
+                found.append(aid)
+    return sorted(found, key=str.lower)

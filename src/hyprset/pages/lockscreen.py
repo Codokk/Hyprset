@@ -6,17 +6,21 @@ keys it manages back out on load and regenerates the file on Apply. Any
 extra widgets a user hand-added are not preserved.
 """
 
+import math
 import os
 import re
 import shutil
 import subprocess
+import time
 
-from gi.repository import Adw, Gtk
+import cairo
+from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, Pango, PangoCairo
 
 from .. import ui
 from ..colorutil import hex8_from_rgba, rgba_from_hex8
 from ..colorwidgets import color_button
-from ..paths import HOME
+from ..confs import active_theme, read_conf
+from ..paths import HOME, IMAGE_EXT
 
 HYPRLOCK_CONF = os.path.join(HOME, ".config", "hypr", "hyprlock.conf")
 
@@ -302,6 +306,176 @@ def _label(text, size, y, color=None):
     return lines
 
 
+# ── live preview ─────────────────────────────────────────────────────────────
+
+def _cairo_rgba(hexstr: str) -> tuple:
+    """(r, g, b, a) floats from an 'RRGGBBAA' hex string; gray fallback."""
+    try:
+        return tuple(int(hexstr[i:i + 2], 16) / 255 for i in (0, 2, 4, 6))
+    except (ValueError, IndexError, TypeError):
+        return (0.5, 0.5, 0.5, 1.0)
+
+
+def _rounded_rect(ctx, x, y, w, h, r):
+    r = max(0.0, min(r, w / 2, h / 2))
+    ctx.new_path()
+    ctx.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    ctx.arc(x + w - r, y + r, r, 1.5 * math.pi, 2 * math.pi)
+    ctx.arc(x + w - r, y + h - r, r, 0, 0.5 * math.pi)
+    ctx.arc(x + r, y + h - r, r, 0.5 * math.pi, math.pi)
+    ctx.close_path()
+
+
+class LockPreview(Gtk.DrawingArea):
+    """Approximate render of the lock screen from the model dict —
+    background, input field and label stack — so color and layout edits
+    show up without actually locking. Blur is faked by decoding the
+    backdrop small and letting cairo interpolate it back up; vibrancy
+    and noise are not simulated.
+
+    The mock maps the widget height onto a 1080px-tall logical screen,
+    so the font sizes and label offsets keep their real proportions.
+    """
+
+    SCREEN_H = 1080.0
+
+    def __init__(self, model):
+        super().__init__(content_height=250, hexpand=True)
+        self._m = model
+        self._pixbuf = None
+        self._pixbuf_key = None
+        self.set_draw_func(self._draw)
+
+    def refresh(self):
+        self.queue_draw()
+
+    # ── background ───────────────────────────────────────────────────────────
+
+    def _bg_image_path(self):
+        """The image behind the lock: the configured file, or the active
+        theme's wallpaper as a stand-in for what a screenshot would show."""
+        m = self._m
+        path = (os.path.expanduser(m["bg_path"]) if m["bg_mode"] == "image"
+                else read_conf(active_theme()).get("WALLPAPER", ""))
+        if path and path.lower().endswith(IMAGE_EXT) \
+                and os.path.isfile(path):
+            return path
+        return None
+
+    def _bg_pixbuf(self, path):
+        m = self._m
+        # Heavier blur settings decode smaller, so the scale-up looks
+        # blurrier — cheap, and close enough for a mock.
+        soft = m["blur_passes"] * m["blur_size"] if m["blur_passes"] else 0
+        width = max(16, int(480 / (1 + soft / 6)))
+        key = (path, width, int(os.path.getmtime(path)))
+        if key != self._pixbuf_key:
+            try:
+                self._pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    path, width, -1, True)
+            except Exception:
+                self._pixbuf = None
+            self._pixbuf_key = key
+        return self._pixbuf
+
+    def _draw_background(self, ctx, w, h):
+        m = self._m
+        if m["bg_mode"] == "color":
+            ctx.set_source_rgba(*_cairo_rgba(m["bg_color"]))
+            ctx.rectangle(0, 0, w, h)
+            ctx.fill()
+            return
+        path = self._bg_image_path()
+        pixbuf = self._bg_pixbuf(path) if path else None
+        if pixbuf is None:
+            ctx.set_source_rgba(0.10, 0.10, 0.12, 1.0)
+            ctx.rectangle(0, 0, w, h)
+            ctx.fill()
+        else:
+            pw, ph = pixbuf.get_width(), pixbuf.get_height()
+            scale = max(w / pw, h / ph)
+            ctx.save()
+            ctx.translate((w - pw * scale) / 2, (h - ph * scale) / 2)
+            ctx.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(ctx, pixbuf, 0, 0)
+            ctx.get_source().set_filter(cairo.Filter.BILINEAR)
+            ctx.paint()
+            ctx.restore()
+        dim = min(max(1.0 - m["brightness"], 0.0), 1.0)
+        if dim:
+            ctx.set_source_rgba(0, 0, 0, dim)
+            ctx.rectangle(0, 0, w, h)
+            ctx.fill()
+
+    # ── foreground ───────────────────────────────────────────────────────────
+
+    def _text(self, ctx, text, size, cx, cy, rgba, italic=False):
+        desc = Pango.FontDescription.from_string(self._m["font"])
+        desc.set_absolute_size(max(size, 4) * Pango.SCALE)
+        if italic:
+            desc.set_style(Pango.Style.ITALIC)
+        layout = PangoCairo.create_layout(ctx)
+        layout.set_font_description(desc)
+        layout.set_text(text)
+        tw, th = layout.get_pixel_size()
+        ctx.set_source_rgba(*rgba)
+        ctx.move_to(cx - tw / 2, cy - th / 2)
+        PangoCairo.show_layout(ctx, layout)
+
+    @staticmethod
+    def _dim(token, total, s):
+        """One input-field size token: '20%' of the screen or px * s."""
+        token = token.strip()
+        try:
+            if token.endswith("%"):
+                return float(token[:-1]) / 100 * total
+            return float(token) * s
+        except ValueError:
+            return 0.2 * total
+
+    def _draw(self, _area, ctx, w, h):
+        m = self._m
+        self._draw_background(ctx, w, h)
+        s = h / self.SCREEN_H
+        cx, cy = w / 2, h / 2
+        white = (1.0, 1.0, 1.0, 0.92)
+
+        if m["clock_enabled"]:
+            self._text(ctx, time.strftime("%H:%M"), m["clock_size"] * s,
+                       cx, cy - _CLOCK_Y * s, _cairo_rgba(m["clock_color"]))
+        if m["date_enabled"]:
+            try:
+                date = time.strftime(m["date_format"])
+            except ValueError:
+                date = m["date_format"]
+            self._text(ctx, date, m["date_size"] * s,
+                       cx, cy - _DATE_Y * s, white)
+        if m["greet_enabled"]:
+            greet = m["greet_text"].replace(
+                "$USER", os.environ.get("USER", "you"))
+            self._text(ctx, greet, m["greet_size"] * s,
+                       cx, cy - _GREET_Y * s, white)
+
+        # Input field
+        tokens = (m["if_size"].split(",") + ["5%"])[:2]
+        fw = self._dim(tokens[0], w, s)
+        fh = self._dim(tokens[1], h, s)
+        base = {"top": h * 0.15, "center": cy, "bottom": h * 0.85}
+        fy = base.get(m["if_valign"], cy)
+        if m["if_valign"] == "center":
+            fy -= _INPUT_Y * s
+        radius = fh / 2 if m["if_rounding"] < 0 else m["if_rounding"] * s
+        _rounded_rect(ctx, cx - fw / 2, fy - fh / 2, fw, fh, radius)
+        ctx.set_source_rgba(*_cairo_rgba(m["inner_color"]))
+        ctx.fill_preserve()
+        ctx.set_source_rgba(*_cairo_rgba(m["outer_color"]))
+        ctx.set_line_width(max(1.0, m["outline_thickness"] * s * 2))
+        ctx.stroke()
+        if not m["hide_input"]:
+            self._text(ctx, m["placeholder"], min(fh * 0.42, 13),
+                       cx, fy, _cairo_rgba(m["font_color"]), italic=True)
+
+
 # ── colour row ───────────────────────────────────────────────────────────────
 
 class _ColorRow(Adw.ActionRow):
@@ -336,6 +510,13 @@ class LockscreenPage(Gtk.Box):
             "Settings are written to ~/.config/hypr/hyprlock.conf.",
             self.test_btn, self.apply_btn))
 
+        self.preview = LockPreview(self.m)
+        frame = Gtk.Box(margin_start=16, margin_end=16, margin_bottom=8)
+        frame.add_css_class("card")
+        frame.set_overflow(Gtk.Overflow.HIDDEN)
+        frame.append(self.preview)
+        self.append(frame)
+
         prefs = Adw.PreferencesPage()
         prefs.add(self._general_group())
         prefs.add(self._background_group())
@@ -352,6 +533,7 @@ class LockscreenPage(Gtk.Box):
         self.m[key] = value
         self._dirty = True
         self.apply_btn.set_sensitive(True)
+        self.preview.refresh()
 
     def _switch(self, key, title, subtitle):
         row = Adw.SwitchRow(title=title, subtitle=subtitle)
@@ -464,7 +646,7 @@ class LockscreenPage(Gtk.Box):
 
     def _labels_group(self):
         g = Adw.PreferencesGroup(
-            title="Clock & labels",
+            title="Clock &amp; labels",
             description="Text widgets shown above the password field")
 
         clock = Adw.ExpanderRow(title="Clock", subtitle="Large $TIME display")

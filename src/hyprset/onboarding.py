@@ -11,13 +11,14 @@ the compositor is wired up."""
 import os
 import shutil
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gtk
 
 from . import ui
 from .confs import read_defaults, write_defaults
 from .paths import HOME
 from .pages.applications import APP_CANDIDATES, APP_LABELS
-from .system import list_browsers, run_async, sh
+from .system import (app_for_command, desktop_app, first_app, list_browsers,
+                     run_async, set_default_app, sh)
 
 
 def _strip_desktop(c: str) -> str:
@@ -88,59 +89,20 @@ def write_env(pairs: dict):
             f.write(f"{k}={pairs[k]}\n")
 
 
-def _desktop_app(desktop_id: str):
-    """DesktopAppInfo for an id, or None — .new() raises on a missing id."""
-    try:
-        return Gio.DesktopAppInfo.new(desktop_id)
-    except TypeError:
-        return None
-
-
-def _first_app(candidates: list):
-    for cid in candidates:
-        app = _desktop_app(cid)
-        if app is not None:
-            return app
-    return None
-
-
-def _app_for_command(cmd: str):
-    """Resolve a bare binary name (kitty, thunar) to its .desktop app."""
-    if not cmd:
-        return None
-    app = _desktop_app(cmd + ".desktop")
-    if app is not None:
-        return app
-    for a in Gio.AppInfo.get_all():
-        ex = a.get_executable()
-        if ex and os.path.basename(ex) == cmd:
-            return a
-    return None
-
-
-def _set_default(app, mimes: list):
-    if app is None:
-        return
-    for m in mimes:
-        try:
-            app.set_as_default_for_type(m)
-        except GLib.Error:
-            pass
-
-
 def apply_handlers(browser_id: str, fm_cmd: str, editor_cmd: str):
     for cands, mimes in HANDLER_GROUPS:
-        _set_default(_first_app(cands), mimes)
+        set_default_app(first_app(cands), mimes)
 
-    browser = _desktop_app(browser_id) if browser_id else None
-    _set_default(browser, ["text/html", "x-scheme-handler/http",
-                           "x-scheme-handler/https"])
-    if browser and _first_app(HANDLER_GROUPS[3][0]) is None:
-        _set_default(browser, ["application/pdf"])
+    browser = desktop_app(browser_id) if browser_id else None
+    set_default_app(browser, ["text/html", "x-scheme-handler/http",
+                              "x-scheme-handler/https"])
+    if browser and first_app(HANDLER_GROUPS[3][0]) is None:
+        set_default_app(browser, ["application/pdf"])
 
-    _set_default(_app_for_command(fm_cmd), ["inode/directory"])
-    _set_default(_app_for_command(editor_cmd),
-                 ["text/plain", "text/markdown", "application/x-shellscript"])
+    set_default_app(app_for_command(fm_cmd), ["inode/directory"])
+    set_default_app(app_for_command(editor_cmd),
+                    ["text/plain", "text/markdown",
+                     "application/x-shellscript"])
 
 
 def ensure_flatpak() -> str:

@@ -222,7 +222,8 @@ class ThemesPage(Gtk.Box):
         group = Gio.SimpleActionGroup()
         for name, cb in (("edit", self.edit_palette),
                          ("duplicate", self.ask_duplicate),
-                         ("export", self.export)):
+                         ("export", self.export),
+                         ("delete", self.ask_delete)):
             act = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
             act.connect("activate",
                         lambda _a, param, cb=cb: cb(param.get_string()))
@@ -234,7 +235,7 @@ class ThemesPage(Gtk.Box):
         imp.connect("clicked", self.import_theme)
         self.append(ui.action_bar(
             "Click a card to switch — a card's ⋮ menu edits, duplicates, "
-            "or exports it.", imp))
+            "exports, or deletes it.", imp))
 
         self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE)
         self.flow.set_max_children_per_line(3)
@@ -255,6 +256,10 @@ class ThemesPage(Gtk.Box):
         menu.append("Edit…", f"theme.edit('{theme}')")
         menu.append("Duplicate…", f"theme.duplicate('{theme}')")
         menu.append("Export…", f"theme.export('{theme}')")
+        # Separate section so the destructive item stands apart.
+        danger = Gio.Menu()
+        danger.append("Delete…", f"theme.delete('{theme}')")
+        menu.append_section(None, danger)
         return menu
 
     def rebuild(self):
@@ -329,6 +334,35 @@ class ThemesPage(Gtk.Box):
             return
         self._theme_list_changed()
         self.win.toast(f"Created {name} — edit its palette from the ⋮ menu")
+
+    # ── Delete ──
+    def ask_delete(self, theme):
+        if theme == active_theme():
+            self.win.toast("Can't delete the active theme — switch away "
+                           "first")
+            return
+        dialog = Adw.AlertDialog(
+            heading=f"Delete {theme.capitalize()}?",
+            body="The theme directory, its wallpapers and settings are "
+                 "removed permanently. Export it first to keep a backup.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete",
+                                       Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.connect("response", self._delete_response, theme)
+        dialog.present(self.win)
+
+    def _delete_response(self, _dialog, response, theme):
+        if response != "delete":
+            return
+        try:
+            themetools.delete_theme(theme)
+        except (ValueError, OSError) as e:
+            self.win.toast(f"Delete failed: {e}")
+            return
+        self._theme_list_changed()
+        self.win.toast(f"Deleted {theme}")
 
     # ── Export ──
     def export(self, theme):

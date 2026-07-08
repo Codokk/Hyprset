@@ -10,7 +10,6 @@ from .pages.animations import AnimationsPage
 from .pages.appearance import AppearancePage
 from .pages.applications import ApplicationsPage
 from .pages.accounts import AccountsPage
-from .pages.defaultapps import DefaultAppsPage
 from .pages.displays import DisplaysPage
 from .pages.input import InputPage
 from .pages.layouts import LayoutsPage
@@ -71,11 +70,9 @@ SECTIONS = [
     ]),
     ("System", [
         ("applications", "Default Apps", "application-x-executable-symbolic",
-         "System defaults"),
+         "Everyday apps & file types"),
         ("autostart",    "Autostart",    "media-playback-start-symbolic",
          "Programs launched at login"),
-        ("defaultapps",  "File Associations", "document-open-symbolic",
-         "File type associations"),
         ("accounts",     "Accounts",     "system-users-symbolic",
          "User profile & security"),
         ("sysinfo",      "System Info",  "computer-symbolic",
@@ -102,13 +99,24 @@ class HyprsetWindow(Adw.ApplicationWindow):
         side_header.set_title_widget(self.side_title)
         side_toolbar.add_top_bar(side_header)
 
+        # Search filters the page list by title, subtitle and section.
+        self._query = ""
+        self._search = Gtk.SearchEntry(placeholder_text="Search settings",
+                                       margin_start=8, margin_end=8,
+                                       margin_top=4, margin_bottom=4)
+        self._search.connect("search-changed", self._search_changed)
+        self._search.connect("activate", self._search_activate)
+
         self.nav = Gtk.ListBox()
         self.nav.add_css_class("navigation-sidebar")
         for section, entries in SECTIONS:
-            for key, label, icon, _sub in entries:
+            for key, label, icon, sub in entries:
                 row = Gtk.ListBoxRow()
                 row.page_key = key
                 row.section = section
+                # Plain and dehyphenated copies, so "wifi" finds "Wi-Fi".
+                text = f"{label} {sub} {section}".lower()
+                row.search_text = f"{text} {text.replace('-', '')}"
                 box = Gtk.Box(spacing=10, margin_top=8, margin_bottom=8,
                               margin_start=6, margin_end=6)
                 box.append(Gtk.Image.new_from_icon_name(icon))
@@ -116,11 +124,15 @@ class HyprsetWindow(Adw.ApplicationWindow):
                 row.set_child(box)
                 self.nav.append(row)
         self.nav.set_header_func(self._nav_header)
+        self.nav.set_filter_func(self._nav_filter)
         self.nav.connect("row-selected", self.on_nav)
         nav_scroll = Gtk.ScrolledWindow(vexpand=True)
         nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         nav_scroll.set_child(self.nav)
-        side_toolbar.set_content(nav_scroll)
+        side_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        side_box.append(self._search)
+        side_box.append(nav_scroll)
+        side_toolbar.set_content(side_box)
         self.split.set_sidebar(side_toolbar)
         self.split.set_min_sidebar_width(200)
 
@@ -154,7 +166,6 @@ class HyprsetWindow(Adw.ApplicationWindow):
             "themes": ThemesPage,
             "wallpaper": WallpaperPage,
             "applications": ApplicationsPage,
-            "defaultapps": DefaultAppsPage,
             "displays": DisplaysPage,
             "sound": SoundPage,
             "input": InputPage,
@@ -187,6 +198,13 @@ class HyprsetWindow(Adw.ApplicationWindow):
 
         self.nav.select_row(self.nav.get_row_at_index(0))
 
+        shortcuts = Gtk.ShortcutController()
+        shortcuts.set_scope(Gtk.ShortcutScope.GLOBAL)
+        shortcuts.add_shortcut(Gtk.Shortcut.new(
+            Gtk.ShortcutTrigger.parse_string("<Control>f"),
+            Gtk.CallbackAction.new(self._focus_search)))
+        self.add_controller(shortcuts)
+
         # Theme switches from outside the app (keybind, terminal) only show
         # up as a rewrite of the .active-theme file, so watch it — debounced,
         # since one write produces a burst of CHANGED events. Kept on self
@@ -206,9 +224,35 @@ class HyprsetWindow(Adw.ApplicationWindow):
             if themes is not None:
                 themes.refresh()
 
+    # ── Search ──
+
+    def _nav_filter(self, row):
+        return all(t in row.search_text for t in self._query.split())
+
+    def _search_changed(self, entry):
+        self._query = entry.get_text().strip().lower()
+        self.nav.invalidate_filter()
+        self.nav.invalidate_headers()
+
+    def _search_activate(self, _entry):
+        """Enter jumps to the first matching page."""
+        i = 0
+        while (row := self.nav.get_row_at_index(i)) is not None:
+            if self._nav_filter(row):
+                self.nav.select_row(row)
+                return
+            i += 1
+
+    def _focus_search(self, *_args):
+        if self.split.get_collapsed():
+            self.split.set_show_sidebar(True)
+        self._search.grab_focus()
+        return True
+
     def _nav_header(self, row, before):
-        """Section caption above the first row of each SECTIONS group."""
-        if before and before.section == row.section:
+        """Section caption above the first row of each SECTIONS group;
+        none while a search is filtering the list."""
+        if self._query or (before and before.section == row.section):
             row.set_header(None)
             return
         label = Gtk.Label(label=row.section, xalign=0,

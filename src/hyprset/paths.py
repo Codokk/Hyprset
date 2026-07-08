@@ -9,7 +9,8 @@ overridden in ~/.config/hypr/hyprset.toml:
                                       # defaults.conf, docks.json, ...
     # Per-item overrides (each defaults to a path under `data`):
     # themes = "..."   active_theme = "..."   defaults = "..."
-    # docks = "..."    cache = "~/.cache/hyprset/thumbs"
+    # docks = "..."    extensions = "..."
+    # cache = "~/.cache/hyprset/thumbs"
 
 Overriding only `data` relocates the whole tree — file names inside it
 stay the same, so pointing it at an existing directory just works.
@@ -54,6 +55,8 @@ THEMES_DIR = _path("themes", os.path.join(DATA_DIR, "themes"))
 ACTIVE_FILE = _path("active_theme", os.path.join(DATA_DIR, ".active-theme"))
 DEFAULTS_FILE = _path("defaults", os.path.join(DATA_DIR, "defaults.conf"))
 DOCKS_FILE = _path("docks", os.path.join(DATA_DIR, "docks.json"))
+EXTENSIONS_FILE = _path("extensions",
+                        os.path.join(DATA_DIR, "extensions.conf"))
 THUMB_CACHE = _path("cache", os.path.join(CACHE_HOME, "hyprset", "thumbs"))
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")

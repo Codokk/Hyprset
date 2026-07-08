@@ -16,7 +16,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from .. import ui
 from ..paths import HOME
-from ..system import sh
+from ..system import run_async, sh
 
 HYPRIDLE_CONF = os.path.join(HOME, ".config", "hypr", "hypridle.conf")
 LOCK_CMD = "pidof hyprlock || hyprlock"
@@ -120,6 +120,45 @@ def render_hypridle(m: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+# ── logind (lid switch & power button) ───────────────────────────────────────
+# System-wide behavior lives in systemd-logind, not Hyprland. The page
+# manages one root-owned drop-in written through pkexec; logind re-reads
+# its config on SIGHUP, so changes apply without a reboot.
+
+LOGIND_DROPIN = "/etc/systemd/logind.conf.d/50-hyprset.conf"
+LOGIND_ACTIONS = [
+    ("Do nothing", "ignore"),
+    ("Lock the session", "lock"),
+    ("Suspend", "suspend"),
+    ("Hibernate", "hibernate"),
+    ("Suspend, then hibernate", "suspend-then-hibernate"),
+    ("Power off", "poweroff"),
+]
+LOGIND_DEFAULTS = {"HandlePowerKey": "poweroff",
+                   "HandleLidSwitch": "suspend",
+                   "HandleLidSwitchExternalPower": "suspend"}
+
+
+def _read_logind() -> dict:
+    """Effective handle values: logind's built-in defaults, overridden by
+    /etc/systemd/logind.conf, overridden by our drop-in."""
+    values = dict(LOGIND_DEFAULTS)
+    for path in ("/etc/systemd/logind.conf", LOGIND_DROPIN):
+        try:
+            with open(path) as f:
+                for line in f:
+                    k, _, v = line.strip().partition("=")
+                    if k in values and v:
+                        values[k] = v.strip()
+        except OSError:
+            pass
+    return values
+
+
+def _has_lid() -> bool:
+    return bool(glob.glob("/proc/acpi/button/lid/*"))
+
+
 # ── system probes ────────────────────────────────────────────────────────────
 
 def _power_profiles() -> tuple:
@@ -175,6 +214,7 @@ class PowerPage(Gtk.Box):
             prefs.add(battery)
         prefs.add(self._idle_group())
         prefs.add(self._sleep_group())
+        prefs.add(self._logind_group())
         prefs.add(self._daemon_group())
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_child(prefs)
@@ -268,6 +308,69 @@ class PowerPage(Gtk.Box):
                                              r.get_active()))
         g.add(dpms)
         return g
+
+    # ── lid & power button (logind) ──────────────────────────────────────────
+
+    def _logind_group(self):
+        self._logind = _read_logind()
+        self._logind_rows = {}
+        g = Adw.PreferencesGroup(
+            title="Lid &amp; power button",
+            description="System-wide (systemd-logind) — applying asks "
+                        "for administrator access")
+        btn = Gtk.Button(label="Apply", valign=Gtk.Align.CENTER)
+        btn.add_css_class("suggested-action")
+        btn.set_sensitive(False)
+        btn.connect("clicked", self._apply_logind)
+        self._logind_btn = btn
+        g.set_header_suffix(btn)
+
+        rows = [("HandlePowerKey", "Power button",
+                 "Pressing the power button")]
+        if _has_lid():
+            rows += [("HandleLidSwitch", "Lid closed", "On battery"),
+                     ("HandleLidSwitchExternalPower", "Lid closed on AC",
+                      "Plugged in or docked")]
+        values = [v for _label, v in LOGIND_ACTIONS]
+        for key, title, sub in rows:
+            row = Adw.ComboRow(title=title, subtitle=sub)
+            row.set_model(Gtk.StringList.new(
+                [label for label, _v in LOGIND_ACTIONS]))
+            cur = self._logind.get(key)
+            row.set_selected(values.index(cur) if cur in values else 0)
+            row.connect("notify::selected",
+                        lambda r, _p, k=key: self._logind_changed(k, r))
+            self._logind_rows[key] = row
+            g.add(row)
+        return g
+
+    def _logind_changed(self, key, row):
+        self._logind[key] = LOGIND_ACTIONS[row.get_selected()][1]
+        self._logind_btn.set_sensitive(True)
+
+    def _apply_logind(self, _btn):
+        lines = ["# Written by Hyprset — overrides /etc/systemd/logind.conf",
+                 "[Login]"]
+        lines += [f"{k}={self._logind[k]}" for k in self._logind_rows]
+        content = "\n".join(lines) + "\n"
+        # One pkexec covers the write and the HUP that makes logind
+        # re-read its config; the content travels as $1, never through
+        # shell interpolation.
+        script = ("mkdir -p /etc/systemd/logind.conf.d && "
+                  f"printf '%s' \"$1\" > {LOGIND_DROPIN} && "
+                  "systemctl kill -s HUP systemd-logind")
+
+        def done(r):
+            if r and r.returncode == 0:
+                self._logind_btn.set_sensitive(False)
+                self.win.toast("Lid & power button behavior applied")
+            else:
+                err = r.stderr.strip().splitlines() if r and r.stderr else []
+                self.win.toast(err[-1] if err
+                               else "Authorization failed — nothing changed")
+
+        run_async(lambda: sh(["pkexec", "sh", "-c", script, "sh", content]),
+                  done)
 
     # ── daemon service ───────────────────────────────────────────────────────
 

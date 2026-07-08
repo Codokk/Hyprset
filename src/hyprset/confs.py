@@ -5,7 +5,8 @@ import json
 import os
 import re
 
-from .paths import DEFAULTS_FILE, ACTIVE_FILE, DOCKS_FILE, THEMES_DIR
+from .paths import (ACTIVE_FILE, DEFAULTS_FILE, DOCKS_FILE, EXTENSIONS_FILE,
+                    THEMES_DIR)
 
 
 def read_conf(theme: str) -> dict:
@@ -147,6 +148,28 @@ def write_defaults(d: dict):
         f.write("# Default applications written by Hyprset\n")
         for k, v in d.items():
             f.write(f"{k}={v}\n")
+
+
+def read_extensions() -> list:
+    """User-added file extensions for the Default Apps Advanced list,
+    one bare extension (no dot) per line."""
+    exts = []
+    try:
+        with open(EXTENSIONS_FILE) as f:
+            for line in f:
+                s = line.strip().lstrip(".").lower()
+                if s and not s.startswith("#") and s not in exts:
+                    exts.append(s)
+    except OSError:
+        pass
+    return exts
+
+
+def write_extensions(exts: list):
+    with open(EXTENSIONS_FILE, "w") as f:
+        f.write("# Extra file extensions shown on the Default Apps page\n")
+        for e in exts:
+            f.write(f"{e}\n")
 
 
 # ── Per-theme Hyprland overrides ─────────────────────────────────────────────

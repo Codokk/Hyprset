@@ -27,10 +27,13 @@ def _wifi_enabled():
     return sh(["nmcli", "radio", "wifi"]).stdout.strip() == "enabled"
 
 
-def _get_wifi_networks():
-    """Return dicts sorted by active-first then signal desc."""
+def _get_wifi_networks(rescan=False):
+    """Return dicts sorted by active-first then signal desc. rescan=True
+    forces a fresh AP scan (blocks for its duration — worker thread only);
+    the default reuses NetworkManager's cache like plain `nmcli dev wifi`."""
     out = sh(["nmcli", "--terse", "--fields",
-              "active,ssid,signal,security", "dev", "wifi"]).stdout
+              "active,ssid,signal,security", "dev", "wifi", "list",
+              "--rescan", "yes" if rescan else "auto"]).stdout
     networks, seen = [], set()
     for line in out.splitlines():
         parts = line.split(":", 3)
@@ -256,7 +259,8 @@ class NetworkingPage(Gtk.Box):
         rescan_btn = Gtk.Button(icon_name="view-refresh-symbolic",
                                 valign=Gtk.Align.CENTER,
                                 tooltip_text="Rescan")
-        rescan_btn.connect("clicked", lambda _: self._refresh_wifi())
+        rescan_btn.connect("clicked",
+                           lambda _: self._refresh_wifi(rescan=True))
 
         self._net_list = Gtk.ListBox()
         self._net_list.add_css_class("boxed-list")
@@ -367,7 +371,7 @@ class NetworkingPage(Gtk.Box):
             self._wifi_status.set_title("Wi-Fi disabled")
             self._wifi_status.set_subtitle("")
 
-    def _refresh_wifi(self):
+    def _refresh_wifi(self, rescan=False):
         _clear_listbox(self._net_list)
         for r in self._detail_rows:
             self._wifi_status.remove(r)
@@ -379,7 +383,7 @@ class NetworkingPage(Gtk.Box):
         def work():
             if not _wifi_enabled():
                 return {"enabled": False}
-            networks = _get_wifi_networks()
+            networks = _get_wifi_networks(rescan)
             conn = next((n for n in networks if n["active"]), None)
             details = {}
             if conn:
@@ -418,8 +422,19 @@ class NetworkingPage(Gtk.Box):
             self._wifi_status.set_expanded(False)
             self._wifi_status.set_enable_expansion(False)
 
-        for net in [n for n in networks if not n["active"]][:14]:
-            self._net_list.append(self._make_wifi_row(net, saved))
+        for net in networks:
+            if not net["active"]:
+                self._net_list.append(self._make_wifi_row(net, saved))
+
+        hidden = Adw.ActionRow(
+            title="Join hidden network…",
+            subtitle="Connect to a network that doesn't broadcast its name")
+        hidden.set_activatable(True)
+        hidden.add_prefix(
+            Gtk.Image.new_from_icon_name("network-wireless-symbolic"))
+        hidden.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        hidden.connect("activated", lambda _r: self._join_hidden())
+        self._net_list.append(hidden)
 
     def _refresh_wired(self):
         def work():
@@ -560,6 +575,45 @@ class NetworkingPage(Gtk.Box):
                     run_async(
                         lambda: sh(["nmcli", "dev", "wifi", "connect",
                                     ssid, "password", password]), done)
+
+        dialog.connect("response", on_response)
+        dialog.present(self.win)
+
+    def _join_hidden(self):
+        ssid_row = Adw.EntryRow(title="Network name (SSID)")
+        pw_row = Adw.PasswordEntryRow(title="Password — leave empty if open")
+        form = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        form.add_css_class("boxed-list")
+        form.append(ssid_row)
+        form.append(pw_row)
+
+        dialog = Adw.AlertDialog(heading="Join Hidden Network")
+        dialog.set_extra_child(form)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("connect", "Connect")
+        dialog.set_default_response("connect")
+        dialog.set_response_appearance("connect",
+                                       Adw.ResponseAppearance.SUGGESTED)
+
+        def done(ssid, r):
+            self.win.toast(f'Connected to "{ssid}"'
+                           if r and r.returncode == 0
+                           else f'Could not connect to "{ssid}"')
+            self._refresh_wifi()
+
+        def on_response(_d, resp):
+            if resp != "connect":
+                return
+            ssid = ssid_row.get_text().strip()
+            if not ssid:
+                self.win.toast("Enter the network name")
+                return
+            cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+            if pw_row.get_text():
+                cmd += ["password", pw_row.get_text()]
+            cmd += ["hidden", "yes"]
+            self.win.toast(f'Connecting to "{ssid}"…')
+            run_async(lambda: sh(cmd), lambda r: done(ssid, r))
 
         dialog.connect("response", on_response)
         dialog.present(self.win)

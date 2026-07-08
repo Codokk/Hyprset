@@ -75,6 +75,23 @@ def rename_theme(src: str, new_name: str) -> str:
     return name
 
 
+def delete_theme(theme: str):
+    """Remove themes/<theme> permanently. The active theme is refused —
+    the running session's config still sources it, and .active-theme
+    would point at nothing."""
+    try:
+        with open(ACTIVE_FILE) as f:
+            active = f.read().strip()
+    except OSError:
+        active = ""
+    if theme == active:
+        raise ValueError("this theme is active — switch away first")
+    tdir = os.path.join(THEMES_DIR, theme)
+    if not os.path.isdir(tdir):
+        raise ValueError(f"theme '{theme}' not found")
+    shutil.rmtree(tdir)
+
+
 def export_theme(theme: str, dest: str):
     """Write themes/<theme> to a gzipped tarball at dest."""
 
