@@ -11,6 +11,7 @@ Themes without a palette keep stock Adwaita plus the Hyprland brand accent.
 
 from gi.repository import Adw, Gdk, Gtk
 
+from .colorutil import is_hex6, lum, mix
 from .confs import active_theme, read_conf
 from .paths import PALETTE_KEYS, list_themes
 
@@ -94,33 +95,11 @@ _BRAND = {
 }
 
 
-# ── Color math ───────────────────────────────────────────────────────────────
+# ── Active-theme skin ────────────────────────────────────────────────────────
 
 def _hex(val) -> str:
     """'#RRGGBB' from a palette value, or '' when absent/malformed."""
-    if val and len(val) == 6 and \
-            all(c in "0123456789abcdefABCDEF" for c in val):
-        return f"#{val}"
-    return ""
-
-
-def _rgb(h: str) -> tuple:
-    return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
-
-
-def _lum(h: str) -> float:
-    r, g, b = _rgb(h)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def _mix(h1: str, h2: str, t: float) -> str:
-    """Blend h1 toward h2 by t (0..1)."""
-    c1, c2 = _rgb(h1), _rgb(h2)
-    return "#%02x%02x%02x" % tuple(
-        round((a + (b - a) * t) * 255) for a, b in zip(c1, c2))
-
-
-# ── Active-theme skin ────────────────────────────────────────────────────────
+    return f"#{val}" if is_hex6(val) else ""
 
 def _theme_colors(theme: str) -> tuple:
     """(named_color_overrides, dark) for the theme's palette.
@@ -136,37 +115,37 @@ def _theme_colors(theme: str) -> tuple:
     txt = _hex(conf.get("TXT"))
 
     out = {}
-    dark = _lum(pri) < 0.5 if pri else None
+    dark = lum(pri) < 0.5 if pri else None
 
     if acc:
         out["accent_bg_color"] = acc
         out["accent_fg_color"] = \
-            "#ffffff" if _lum(acc) < 0.55 else "#000000"
+            "#ffffff" if lum(acc) < 0.55 else "#000000"
         # Standalone accent (links, focused labels) needs contrast against
         # the window background, not against the accent itself.
         if dark is None:
             out["accent_color"] = acc
         else:
-            out["accent_color"] = _mix(acc, "#ffffff" if dark else "#000000",
-                                       0.25)
+            out["accent_color"] = mix(acc, "#ffffff" if dark else "#000000",
+                                      0.25)
 
     if pri:
         fg = txt or ("#f0f0f0" if dark else "#1c1c1c")
-        surface = sec or _mix(pri, "#ffffff" if dark else "#000000", 0.07)
+        surface = sec or mix(pri, "#ffffff" if dark else "#000000", 0.07)
         out["window_bg_color"] = pri
         out["window_fg_color"] = fg
-        out["view_bg_color"] = _mix(pri, "#000000", 0.18) if dark \
-            else _mix(pri, "#ffffff", 0.55)
+        out["view_bg_color"] = mix(pri, "#000000", 0.18) if dark \
+            else mix(pri, "#ffffff", 0.55)
         out["view_fg_color"] = fg
         out["headerbar_bg_color"] = surface
         out["headerbar_fg_color"] = fg
-        out["headerbar_backdrop_color"] = _mix(surface, pri, 0.5)
+        out["headerbar_backdrop_color"] = mix(surface, pri, 0.5)
         out["sidebar_bg_color"] = surface
         out["sidebar_fg_color"] = fg
-        out["sidebar_backdrop_color"] = _mix(surface, pri, 0.5)
+        out["sidebar_backdrop_color"] = mix(surface, pri, 0.5)
         out["card_bg_color"] = surface
         out["card_fg_color"] = fg
-        popover = _mix(surface, "#ffffff", 0.06) if dark else "#ffffff"
+        popover = mix(surface, "#ffffff", 0.06) if dark else "#ffffff"
         out["popover_bg_color"] = popover
         out["popover_fg_color"] = fg
         out["dialog_bg_color"] = popover
@@ -191,7 +170,7 @@ def palette_css() -> str:
         conf = read_conf(theme)
         for key in PALETTE_KEYS:
             val = conf.get(key)
-            if val and all(c in "0123456789abcdefABCDEF" for c in val):
+            if is_hex6(val):
                 rules.append(f".dot-{theme}-{key} {{ background: #{val}; }}")
     return "\n".join(rules)
 

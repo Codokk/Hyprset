@@ -12,7 +12,9 @@ import subprocess
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from .. import ui
 from ..confs import read_defaults
+from ..paths import IMAGE_EXT
 from ..system import sh
 
 ADMIN_GROUPS = ("wheel", "sudo")
@@ -439,14 +441,8 @@ class AccountsPage(Adw.PreferencesPage):
         return btn
 
     def _pick_avatar(self, _btn):
-        dialog = Gtk.FileDialog(title="Choose avatar")
-        f = Gtk.FileFilter()
-        f.set_name("Images")
-        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"):
-            f.add_pattern(pat)
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(f)
-        dialog.set_filters(filters)
+        dialog = ui.file_dialog("Choose avatar", "Images",
+                                ["*" + e for e in IMAGE_EXT])
         dialog.open(self.win, None, self._avatar_picked)
 
     def _avatar_picked(self, dialog, result):

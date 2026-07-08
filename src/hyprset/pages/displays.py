@@ -28,10 +28,11 @@ import subprocess
 
 from gi.repository import Adw, GLib, Gtk, Pango, PangoCairo
 
+from .. import ui
 from ..confs import (active_theme, read_docks, write_docks,
                      write_monitor_conf)
 from ..paths import HOME
-from ..system import run_async, sh
+from ..system import lua_value, run_async, sh
 
 TRANSFORMS = [
     "Normal (0°)",
@@ -142,16 +143,12 @@ def _mon_keyword(st, output=None):
     return kw
 
 
-def _lua_str(s):
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _mon_lua(st, output=None):
     """Build an hl.monitor({...}) call for Lua-config Hyprland.  Every
     field is set explicitly: unlike the keyword (which replaces the whole
     rule), eval merges onto the live monitor, so an omitted field would
     keep its previous value instead of resetting to the default."""
-    out = _lua_str(output or st["name"])
+    out = lua_value(str(output or st["name"]))
     if st.get("disabled"):
         return f"hl.monitor({{ output = {out}, disabled = true }})"
     fields = [
@@ -162,11 +159,11 @@ def _mon_lua(st, output=None):
         f'scale = {st.get("scale", 1.0):g}',
         f'transform = {int(st.get("transform", 0))}',
         f'bitdepth = {int(st.get("bitdepth", 8))}',
-        f'cm = {_lua_str(st.get("cm", "srgb") or "srgb")}',
+        f'cm = {lua_value(str(st.get("cm", "srgb") or "srgb"))}',
         f'sdrbrightness = {float(st.get("sdrbrightness", 1.0)):g}',
         f'sdrsaturation = {float(st.get("sdrsaturation", 1.0)):g}',
         f'vrr = {1 if st.get("vrr") else 0}',
-        f'mirror = {_lua_str(st.get("mirrorOf", "none") or "none")}',
+        f'mirror = {lua_value(str(st.get("mirrorOf", "none") or "none"))}',
         "disabled = false",
     ]
     return "hl.monitor({ " + ", ".join(fields) + " })"
@@ -520,7 +517,7 @@ class MonitorPanel(Adw.PreferencesPage):
         self._mirror_names = mirror_names
         self._block = False
         self._rate_values = []
-        self._bright_source = 0
+        self._bright_debounce = ui.Debouncer(250, self._bright_apply)
 
         cur_res = f"{st['width']}x{st['height']}"
         cur_rate = round(st.get("refreshRate", 60.0), 2)
@@ -737,14 +734,11 @@ class MonitorPanel(Adw.PreferencesPage):
     def _bright_changed(self, _scale):
         if self._block or self._bright_kind is None:
             return
-        if self._bright_source:
-            GLib.source_remove(self._bright_source)
-        self._bright_source = GLib.timeout_add(250, self._bright_apply)
+        self._bright_debounce.trigger()
 
     def _bright_apply(self):
         """Debounced; applies live (hardware setting, not part of the
         monitor keyword, so it is never staged)."""
-        self._bright_source = 0
         v = int(self._bright_scale.get_value())
         if self._bright_kind == "backlight":
             sh(["brightnessctl", "-q", "-d", self._bright_target,
@@ -752,7 +746,6 @@ class MonitorPanel(Adw.PreferencesPage):
         elif self._bright_kind == "ddc":
             run_async(lambda: sh(["ddcutil", "--bus", self._bright_target,
                                   "setvcp", "10", str(v)]))
-        return GLib.SOURCE_REMOVE
 
     def _emit(self, _row, _):
         if self._block:
@@ -971,15 +964,9 @@ class DisplaysPage(Gtk.Box):
         self._dock_applied = None  # fingerprint auto-applied this session
 
         # ── Top bar ───────────────────────────────────────────────────────────
-        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
-                      margin_start=16, margin_end=16)
-        hint = Gtk.Label(
-            label="Drag monitors to reposition. \u201cApply\u201d commits "
-                  "changes to the session; \u201cPersist\u201d also saves "
-                  "them to the active theme.",
-            xalign=0, hexpand=True, wrap=True)
-        hint.add_css_class("theme-sub")
-        bar.append(hint)
+        bar = ui.action_bar(
+            "Drag monitors to reposition. “Apply” commits changes to the "
+            "session; “Persist” also saves them to the active theme.")
 
         refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
         refresh_btn.set_tooltip_text("Re-read connected monitors")
@@ -1090,8 +1077,7 @@ class DisplaysPage(Gtk.Box):
             self._ddc_started = True
             run_async(_ddc_detect, self._apply_ddc_map)
 
-        while self._mon_list.get_first_child():
-            self._mon_list.remove(self._mon_list.get_first_child())
+        ui.clear_listbox(self._mon_list)
         for m in mons:
             self._mon_list.append(self._make_row(m))
 
@@ -1214,7 +1200,7 @@ class DisplaysPage(Gtk.Box):
     def _bright_ctl(self, name):
         """Brightness control descriptor for MonitorPanel (see its
         docstring)."""
-        if name.startswith(_INTERNAL_PREFIXES):
+        if _is_internal(name):
             dev = _backlight_device()
             return (("backlight", dev) if dev
                     else (None, "No backlight device found"))
@@ -1231,8 +1217,7 @@ class DisplaysPage(Gtk.Box):
         """Connector→i2c-bus map arrived: rebuild the panel if an external
         monitor is showing."""
         self._ddc_map = buses or {}
-        if (self._panel_name and
-                not self._panel_name.startswith(_INTERNAL_PREFIXES)):
+        if self._panel_name and not _is_internal(self._panel_name):
             self._refresh_panel()
 
     def _canvas_selected(self, name):
@@ -1272,7 +1257,7 @@ class DisplaysPage(Gtk.Box):
             if dirty else "No staged changes")
         self._persist_btn.set_sensitive(bool(theme))
         self._persist_btn.set_tooltip_text(
-            f"Apply and save monitor config to the \u2018{theme}\u2019 theme"
+            f"Apply and save monitor config to the ‘{theme}’ theme"
             if theme else "No active theme")
 
     # ── Apply / Revert / Persist ──────────────────────────────────────────────
@@ -1331,11 +1316,11 @@ class DisplaysPage(Gtk.Box):
             self._do_apply()
         all_kws = {n: _mon_keyword(s) for n, s in self._states.items()}
         write_monitor_conf(theme, all_kws)
-        self.win.toast(f"Monitor config saved to \u2018{theme}\u2019 theme")
+        self.win.toast(f"Monitor config saved to ‘{theme}’ theme")
 
-    # \u2500\u2500 Revert countdown \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+    # ── Revert countdown ──────────────────────────────────────────────────────
     # A wrong mode can leave the screen unreadable, so mode-affecting applies
-    # auto-revert unless confirmed \u2014 the snapshot holds the last *kept*
+    # auto-revert unless confirmed — the snapshot holds the last *kept*
     # config even across a second Apply during the countdown.
 
     def _cd_start(self):
@@ -1390,7 +1375,7 @@ class DisplaysPage(Gtk.Box):
     def _build_nightlight(self):
         temp, start, stop, scheduled = _read_sunset_conf()
         self._nl_block = True
-        self._nl_source = 0
+        self._nl_debounce = ui.Debouncer(300, self._nl_apply_temp)
 
         nl = Gtk.Box(spacing=10, margin_start=16, margin_end=16,
                      margin_top=6, margin_bottom=12)
@@ -1471,17 +1456,13 @@ class DisplaysPage(Gtk.Box):
     def _nl_temp_changed(self, _scale):
         if self._nl_block:
             return
-        if self._nl_source:
-            GLib.source_remove(self._nl_source)
-        self._nl_source = GLib.timeout_add(300, self._nl_apply_temp)
+        self._nl_debounce.trigger()
 
     def _nl_apply_temp(self):
-        self._nl_source = 0
         if self._nl_switch.get_active():
             self._nl_set_temp()
         if self._nl_sched.get_active():
             self._nl_write_conf()
-        return GLib.SOURCE_REMOVE
 
     def _nl_sched_changed(self, _w):
         if self._nl_block:

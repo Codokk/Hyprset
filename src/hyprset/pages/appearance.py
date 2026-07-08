@@ -5,6 +5,7 @@ import os
 
 from gi.repository import Adw, Gtk, Pango
 
+from .. import ui
 from ..hypr_schema import HYPRLAND_SCHEMA
 from ..paths import HOME
 from ..system import gsettings_interface, sh
@@ -71,13 +72,12 @@ class AppearancePage(SchemaSettingsPage):
             title="Widgets, Icons and Fonts",
             description="Desktop-wide GTK theming (gsettings — applies "
                         "immediately, independent of the Hyprland theme).")
-        theme_row = self._theme_combo("GTK theme", "Legacy GTK 3 apps",
-                                      _list_gtk_themes(),
-                                      gs.get("gtk-theme", ""))
+        theme_row, _ = ui.combo_row("GTK theme", _list_gtk_themes(),
+                                    gs.get("gtk-theme", ""),
+                                    subtitle="Legacy GTK 3 apps")
         gtk_group.add(theme_row)
-        icon_row = self._theme_combo("Icon theme", None,
-                                     _list_icon_themes(),
-                                     gs.get("icon-theme", ""))
+        icon_row, _ = ui.combo_row("Icon theme", _list_icon_themes(),
+                                   gs.get("icon-theme", ""))
         gtk_group.add(icon_row)
         font_row, font_btn = self._font_row("Interface font",
                                             gs.get("font-name", ""))
@@ -103,18 +103,6 @@ class AppearancePage(SchemaSettingsPage):
                          lambda b, _p: self._set_gsetting(
                              "monospace-font-name",
                              b.get_font_desc().to_string()))
-
-    @staticmethod
-    def _theme_combo(title, subtitle, choices, current):
-        if current and current not in choices:
-            choices = choices + [current]
-        row = Adw.ComboRow(title=title)
-        if subtitle:
-            row.set_subtitle(subtitle)
-        row.set_model(Gtk.StringList.new(choices))
-        if current in choices:
-            row.set_selected(choices.index(current))
-        return row
 
     @staticmethod
     def _font_row(title, current):

@@ -14,6 +14,9 @@ def read_conf(theme: str) -> dict:
     Section-aware: only the top-level [Colors] and [Wallpaper] sections are
     read, so [Colors.Dark]/[Colors.Light] variants don't clobber the main
     palette (the old flat parse had exactly that bug).
+
+    WALLPAPER comes back tilde-expanded, so callers can use it as a real
+    path directly.
     """
     conf = {}
     path = os.path.join(THEMES_DIR, theme, "conf.toml")
@@ -33,14 +36,26 @@ def read_conf(theme: str) -> dict:
                     conf.setdefault(m.group(1), m.group(2))
     except OSError:
         pass
+    if "WALLPAPER" in conf:
+        conf["WALLPAPER"] = os.path.expanduser(conf["WALLPAPER"])
     return conf
+
+
+def _atomic_write(path: str, lines):
+    """Write via temp file + rename so a crash mid-write can never leave a
+    truncated theme conf behind."""
+    tmp = f"{path}.tmp{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.writelines(lines)
+    os.replace(tmp, path)
 
 
 def write_conf_wallpaper(theme: str, path: str, animated: bool):
     """Rewrite WALLPAPER/WP_TYPE lines in the theme's conf.toml in place."""
     conf_path = os.path.join(THEMES_DIR, theme, "conf.toml")
     try:
-        lines = open(conf_path).readlines()
+        with open(conf_path) as f:
+            lines = f.readlines()
     except OSError:
         lines = ["# Hyprset theme configuration\n", "[Wallpaper]\n"]
     wp_type = "Animated" if animated else "Static"
@@ -59,7 +74,7 @@ def write_conf_wallpaper(theme: str, path: str, animated: bool):
         out.append(f'WP_TYPE="{wp_type}"\n')
     if not saw_wp:
         out.append(f'WALLPAPER="{path}"\n')
-    open(conf_path, "w").writelines(out)
+    _atomic_write(conf_path, out)
 
 
 def write_conf_palette(theme: str, colors: dict):
@@ -72,7 +87,8 @@ def write_conf_palette(theme: str, colors: dict):
     """
     conf_path = os.path.join(THEMES_DIR, theme, "conf.toml")
     try:
-        lines = open(conf_path).readlines()
+        with open(conf_path) as f:
+            lines = f.readlines()
     except OSError:
         lines = ["# Hyprset theme configuration\n"]
     remaining = dict(colors)
@@ -101,12 +117,13 @@ def write_conf_palette(theme: str, colors: dict):
             while colors_end and not out[colors_end - 1].strip():
                 colors_end -= 1
             out[colors_end:colors_end] = extra
-    open(conf_path, "w").writelines(out)
+    _atomic_write(conf_path, out)
 
 
 def active_theme() -> str:
     try:
-        return open(ACTIVE_FILE).read().strip()
+        with open(ACTIVE_FILE) as f:
+            return f.read().strip()
     except OSError:
         return ""
 
@@ -115,10 +132,11 @@ def read_defaults() -> dict:
     d = {"terminal": "kitty", "fileManager": "thunar",
          "menu": "hyprlauncher", "taskManager": "missioncenter"}
     try:
-        for line in open(DEFAULTS_FILE):
-            m = re.match(r"^(\w+)=(.+)$", line.strip())
-            if m and m.group(1) in d:
-                d[m.group(1)] = m.group(2)
+        with open(DEFAULTS_FILE) as f:
+            for line in f:
+                m = re.match(r"^(\w+)=(.+)$", line.strip())
+                if m and m.group(1) in d:
+                    d[m.group(1)] = m.group(2)
     except OSError:
         pass
     return d
@@ -143,13 +161,14 @@ def hypr_settings_path(theme: str) -> str:
 def read_hypr_settings(theme: str) -> dict:
     values = {}
     try:
-        for line in open(hypr_settings_path(theme)):
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            key, _, val = s.partition("=")
-            if key and val:
-                values[key] = val
+        with open(hypr_settings_path(theme)) as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                key, _, val = s.partition("=")
+                if key and val:
+                    values[key] = val
     except OSError:
         pass
     return values

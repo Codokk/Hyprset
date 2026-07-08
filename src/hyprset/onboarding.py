@@ -13,10 +13,15 @@ import shutil
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from . import ui
 from .confs import read_defaults, write_defaults
 from .paths import HOME
 from .pages.applications import APP_CANDIDATES, APP_LABELS
 from .system import list_browsers, run_async, sh
+
+
+def _strip_desktop(c: str) -> str:
+    return c.removesuffix(".desktop")
 
 EDITOR_CANDIDATES = ["code", "gnome-text-editor", "kate", "gedit", "micro",
                      "nvim", "nano", "vim"]
@@ -201,17 +206,6 @@ class OnboardingWindow(Adw.Window):
                         "any of this later.")
         return page
 
-    def _combo(self, group, title, installed, current):
-        row = Adw.ComboRow(title=title)
-        if current and current not in installed:
-            installed.insert(0, current)
-        row.set_model(Gtk.StringList.new(
-            [c.removesuffix(".desktop") for c in installed]))
-        if current in installed:
-            row.set_selected(installed.index(current))
-        group.add(row)
-        return row
-
     def _apps_page(self):
         page = Adw.PreferencesPage()
         group = Adw.PreferencesGroup(
@@ -223,18 +217,23 @@ class OnboardingWindow(Adw.Window):
         self.app_rows = {}
         for key, candidates in APP_CANDIDATES.items():
             installed = [c for c in candidates if shutil.which(c)]
-            row = self._combo(group, APP_LABELS[key], installed,
-                              defaults.get(key))
+            row, installed = ui.combo_row(APP_LABELS[key], installed,
+                                          defaults.get(key),
+                                          display=_strip_desktop)
+            group.add(row)
             self.app_rows[key] = (row, installed)
 
-        self.browsers = list_browsers()
         cur = sh(["xdg-settings", "get",
                   "default-web-browser"]).stdout.strip()
-        self.browser_row = self._combo(group, "Web browser", self.browsers,
-                                       cur)
-        self.editors = [e for e in EDITOR_CANDIDATES if shutil.which(e)]
-        self.editor_row = self._combo(group, "Text editor", self.editors,
-                                      self.editors[0] if self.editors else "")
+        self.browser_row, self.browsers = ui.combo_row(
+            "Web browser", list_browsers(), cur, display=_strip_desktop)
+        group.add(self.browser_row)
+
+        editors = [e for e in EDITOR_CANDIDATES if shutil.which(e)]
+        self.editor_row, self.editors = ui.combo_row(
+            "Text editor", editors, editors[0] if editors else "",
+            display=_strip_desktop)
+        group.add(self.editor_row)
         return page
 
     def _env_page(self):

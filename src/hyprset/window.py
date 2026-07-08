@@ -2,7 +2,7 @@
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from . import ipc, style
+from . import ipc, style, ui
 from .confs import active_theme
 from .paths import ACTIVE_FILE
 from .pages.about import AboutPage
@@ -188,30 +188,23 @@ class HyprsetWindow(Adw.ApplicationWindow):
         self.nav.select_row(self.nav.get_row_at_index(0))
 
         # Theme switches from outside the app (keybind, terminal) only show
-        # up as a rewrite of the .active-theme file, so watch it. Kept on
-        # self so the monitor isn't garbage-collected.
+        # up as a rewrite of the .active-theme file, so watch it — debounced,
+        # since one write produces a burst of CHANGED events. Kept on self
+        # so the monitor isn't garbage-collected.
         self._known_theme = active_theme()
-        self._switch_debounce = 0
+        self._switch_debounce = ui.Debouncer(200, self._external_switch_check)
         self._active_monitor = Gio.File.new_for_path(ACTIVE_FILE).monitor_file(
             Gio.FileMonitorFlags.NONE, None)
-        self._active_monitor.connect("changed", self._active_file_event)
-
-    def _active_file_event(self, *_args):
-        """Debounce the burst of CHANGED events one write produces."""
-        if self._switch_debounce:
-            GLib.source_remove(self._switch_debounce)
-        self._switch_debounce = GLib.timeout_add(
-            200, self._external_switch_check)
+        self._active_monitor.connect(
+            "changed", lambda *_args: self._switch_debounce.trigger())
 
     def _external_switch_check(self):
-        self._switch_debounce = 0
         theme = active_theme()
         if theme and theme != self._known_theme:
             self.theme_switched(theme)
             themes = self.pages.get("themes")
             if themes is not None:
                 themes.refresh()
-        return GLib.SOURCE_REMOVE
 
     def _nav_header(self, row, before):
         """Section caption above the first row of each SECTIONS group."""

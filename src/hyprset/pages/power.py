@@ -14,6 +14,7 @@ import shutil
 
 from gi.repository import Adw, GLib, Gtk
 
+from .. import ui
 from ..paths import HOME
 from ..system import sh
 
@@ -157,20 +158,13 @@ class PowerPage(Gtk.Box):
         self.win = win
         self.m = read_hypridle()
 
-        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
-                      margin_start=16, margin_end=16)
-        hint = Gtk.Label(
-            label="Idle actions are written to ~/.config/hypr/hypridle.conf "
-                  "and applied by restarting hypridle.",
-            xalign=0, hexpand=True, wrap=True)
-        hint.add_css_class("theme-sub")
-        bar.append(hint)
         self.apply_btn = Gtk.Button(label="Apply")
         self.apply_btn.add_css_class("suggested-action")
         self.apply_btn.set_sensitive(False)
         self.apply_btn.connect("clicked", self._apply)
-        bar.append(self.apply_btn)
-        self.append(bar)
+        self.append(ui.action_bar(
+            "Idle actions are written to ~/.config/hypr/hypridle.conf "
+            "and applied by restarting hypridle.", self.apply_btn))
 
         prefs = Adw.PreferencesPage()
         profiles = self._profile_group()

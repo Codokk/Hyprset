@@ -11,9 +11,11 @@ import re
 import shutil
 import subprocess
 
-from gi.repository import Adw, Gdk, Gtk
+from gi.repository import Adw, Gtk
 
-from ..colorwidgets import rgba_to_hex
+from .. import ui
+from ..colorutil import hex8_from_rgba, rgba_from_hex8
+from ..colorwidgets import color_button
 from ..paths import HOME
 
 HYPRLOCK_CONF = os.path.join(HOME, ".config", "hypr", "hyprlock.conf")
@@ -302,29 +304,14 @@ def _label(text, size, y, color=None):
 
 # ── colour row ───────────────────────────────────────────────────────────────
 
-def _rgba(hexstr: str):
-    c = Gdk.RGBA()
-    r, g, b, a = (int(hexstr[i:i + 2], 16) for i in (0, 2, 4, 6))
-    c.red, c.green, c.blue, c.alpha = r / 255, g / 255, b / 255, a / 255
-    return c
-
-
 class _ColorRow(Adw.ActionRow):
     """Row with a color button; on_change('RRGGBBAA') after each edit."""
 
     def __init__(self, title, subtitle, value, on_change):
         super().__init__(title=title, subtitle=subtitle)
-        self._on_change = on_change
-        self._loading = False
-        self._btn = Gtk.ColorDialogButton(
-            dialog=Gtk.ColorDialog(with_alpha=True), valign=Gtk.Align.CENTER)
-        self._btn.set_rgba(_rgba(value))
-        self._btn.connect("notify::rgba", self._edited)
-        self.add_suffix(self._btn)
-
-    def _edited(self, _btn, _p):
-        if not self._loading:
-            self._on_change(rgba_to_hex(self._btn.get_rgba()))
+        self.add_suffix(color_button(
+            rgba_from_hex8(value),
+            lambda rgba: on_change(hex8_from_rgba(rgba))))
 
 
 # ── page ─────────────────────────────────────────────────────────────────────
@@ -336,25 +323,18 @@ class LockscreenPage(Gtk.Box):
         self.m = read_hyprlock()
         self._dirty = False
 
-        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
-                      margin_start=16, margin_end=16)
-        hint = Gtk.Label(
-            label="Settings are written to ~/.config/hypr/hyprlock.conf.",
-            xalign=0, hexpand=True, wrap=True)
-        hint.add_css_class("theme-sub")
-        bar.append(hint)
         self.test_btn = Gtk.Button(label="Test Lock")
         self.test_btn.set_tooltip_text(
             "Lock the screen now to preview (unlock with your password)")
         self.test_btn.set_sensitive(shutil.which("hyprlock") is not None)
         self.test_btn.connect("clicked", self._test)
-        bar.append(self.test_btn)
         self.apply_btn = Gtk.Button(label="Apply")
         self.apply_btn.add_css_class("suggested-action")
         self.apply_btn.set_sensitive(False)
         self.apply_btn.connect("clicked", self._apply)
-        bar.append(self.apply_btn)
-        self.append(bar)
+        self.append(ui.action_bar(
+            "Settings are written to ~/.config/hypr/hyprlock.conf.",
+            self.test_btn, self.apply_btn))
 
         prefs = Adw.PreferencesPage()
         prefs.add(self._general_group())

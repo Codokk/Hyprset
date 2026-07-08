@@ -18,6 +18,7 @@ import subprocess
 from gi.repository import Adw, GLib, Gtk
 
 from ..system import run_async, sh
+from ..ui import clear_listbox as _clear_listbox
 
 
 # ── nmcli / bluetoothctl helpers ──────────────────────────────────────────────
@@ -175,13 +176,6 @@ def _heading(text, suffix=None):
     if suffix:
         box.append(suffix)
     return box
-
-
-def _clear_listbox(lb):
-    row = lb.get_row_at_index(0)
-    while row is not None:
-        lb.remove(row)
-        row = lb.get_row_at_index(0)
 
 
 # ── Page ──────────────────────────────────────────────────────────────────────
@@ -412,7 +406,7 @@ class NetworkingPage(Gtk.Box):
         if conn:
             self._wifi_status.set_title(conn["ssid"])
             self._wifi_status.set_subtitle(
-                f"Connected \u00b7 {conn['signal']}%")
+                f"Connected · {conn['signal']}%")
             self._wifi_icon.set_from_icon_name(_signal_icon(conn["signal"]))
             self._fill_details(conn["ssid"], data["details"])
             self._wifi_status.set_enable_expansion(True)
@@ -480,7 +474,7 @@ class NetworkingPage(Gtk.Box):
     def _make_wifi_row(self, net, saved):
         row = Adw.ActionRow(title=net["ssid"])
         row.set_subtitle(f"{net['signal']}%"
-                         + (" \u00b7 Saved" if net["ssid"] in saved else ""))
+                         + (" · Saved" if net["ssid"] in saved else ""))
         row.add_prefix(
             Gtk.Image.new_from_icon_name(_signal_icon(net["signal"])))
         if net["security"] not in ("", "--"):
@@ -538,11 +532,9 @@ class NetworkingPage(Gtk.Box):
                   done)
 
     def _ask_password(self, ssid):
-        dialog = Adw.MessageDialog(
+        dialog = Adw.AlertDialog(
             heading=f"Connect to {ssid}",
-            body="Enter the Wi-Fi password:",
-            transient_for=self.get_root(),
-            modal=True)
+            body="Enter the Wi-Fi password:")
 
         pw = Gtk.PasswordEntry()
         pw.set_show_peek_icon(True)
@@ -560,7 +552,7 @@ class NetworkingPage(Gtk.Box):
                            else f'Wrong password for "{ssid}"')
             self._refresh_wifi()
 
-        def on_response(d, resp):
+        def on_response(_d, resp):
             if resp == "connect":
                 password = pw.get_text()
                 if password:
@@ -568,10 +560,9 @@ class NetworkingPage(Gtk.Box):
                     run_async(
                         lambda: sh(["nmcli", "dev", "wifi", "connect",
                                     ssid, "password", password]), done)
-            d.destroy()
 
         dialog.connect("response", on_response)
-        dialog.present()
+        dialog.present(self.win)
 
     # ── VPN ───────────────────────────────────────────────────────────────────
 
@@ -649,13 +640,13 @@ class NetworkingPage(Gtk.Box):
             self._bt_list.append(row)
 
     def _bt_connect(self, addr):
-        self.win.toast("Connecting Bluetooth device\u2026")
+        self.win.toast("Connecting Bluetooth device…")
 
         def done(r):
             self.win.toast(
                 "Bluetooth device connected"
                 if r and r.returncode == 0
-                else "Connection failed \u2014 try overskride for details")
+                else "Connection failed — try overskride for details")
 
         run_async(lambda: sh(["bluetoothctl", "connect", addr]), done)
 

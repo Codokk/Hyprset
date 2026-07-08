@@ -1,28 +1,23 @@
-"""Shell/hyprctl helpers, live wallpaper application, thumbnail cache."""
+"""GTK-side hyprctl helpers, worker-thread plumbing, thumbnail cache.
+
+Process helpers live in shell.py (GTK-free, shared with the switcher and
+CLI); `sh` is re-exported here because every page imports it from this
+module.
+"""
 
 import concurrent.futures
 import hashlib
 import json
 import os
 import re
-import shlex
-import subprocess
 import threading
+import traceback
 
 from gi.repository import Gdk, GdkPixbuf, GLib
 
+from . import shell
 from .paths import HOME, THUMB_CACHE
-
-
-def sh(cmd: list, **kw):
-    """Run a command; a missing binary degrades to a returncode-127 result
-    instead of raising, so pages stay usable on minimal installs (no bluez,
-    no pactl, ...)."""
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, **kw)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "",
-                                           f"{cmd[0]}: not found")
+from .shell import sh  # noqa: F401 — re-export for the pages
 
 
 def run_async(work, callback=None, pool=None):
@@ -36,6 +31,7 @@ def run_async(work, callback=None, pool=None):
         try:
             result = work()
         except Exception:
+            traceback.print_exc()
             result = None
         if callback is None:
             return
@@ -155,7 +151,7 @@ def lua_value(v) -> str:
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return f"{v:g}" if isinstance(v, float) else str(v)
-    return '"' + str(v).replace('"', '\\"') + '"'
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def apply_option_live(key: str, value):
@@ -259,24 +255,9 @@ def apply_cursor_live(theme: str, size: int):
 # ── Wallpaper ────────────────────────────────────────────────────────────────
 
 def apply_wallpaper_live(path: str, animated: bool):
-    """Mirror switch-theme.sh's wallpaper section for the running session."""
-    subprocess.run(["pkill", "-SIGTERM", "mpvpaper"], capture_output=True)
-    if animated:
-        subprocess.Popen(["mpvpaper", "*", path, "--mpvpaper-opts=loop"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        try:
-            monitors = [m["name"] for m in
-                        json.loads(sh(["hyprctl", "-j", "monitors"]).stdout)]
-        except (json.JSONDecodeError, KeyError, TypeError):
-            monitors = []
-        for m in monitors:
-            sh(["hyprctl", "hyprpaper", "wallpaper", f"{m},{path}"])
-        subprocess.Popen(
-            ["sh", "-c",
-             f"matugen image {shlex.quote(path)} --mode dark "
-             "--prefer saturation --quiet; pkill -SIGUSR1 kitty"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Apply a wallpaper to the running session, off the main thread
+    (shell.apply_wallpaper blocks on mpvpaper settling and matugen)."""
+    run_async(lambda: shell.apply_wallpaper(path, animated))
 
 
 # ── Palette extraction ───────────────────────────────────────────────────────
@@ -365,7 +346,9 @@ def _thumb_file(path: str, width: int) -> str:
     if not os.path.isfile(cached):
         pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, width, -1, True)
         os.makedirs(THUMB_CACHE, exist_ok=True)
-        tmp = f"{cached}.tmp{os.getpid()}-{key[:8]}"
+        # Thread id too: two pool threads can decode the same key at once
+        # (same wallpaper shown on two pages) and must not share a tmp.
+        tmp = f"{cached}.tmp{os.getpid()}-{threading.get_ident()}"
         pixbuf.savev(tmp, "png", [], [])
         os.replace(tmp, cached)
     return cached

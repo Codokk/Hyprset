@@ -33,9 +33,10 @@ def _rewrite_conf_paths(theme: str, old: str):
     new one (wallpaper paths break otherwise after a rename)."""
     conf = os.path.join(THEMES_DIR, theme, "conf.toml")
     try:
-        text = open(conf).read()
-        open(conf, "w").write(
-            text.replace(f"/themes/{old}/", f"/themes/{theme}/"))
+        with open(conf) as f:
+            text = f.read()
+        with open(conf, "w") as f:
+            f.write(text.replace(f"/themes/{old}/", f"/themes/{theme}/"))
     except OSError:
         pass
 
@@ -64,8 +65,11 @@ def rename_theme(src: str, new_name: str) -> str:
               os.path.join(THEMES_DIR, name))
     _rewrite_conf_paths(name, src)
     try:
-        if open(ACTIVE_FILE).read().strip() == src:
-            open(ACTIVE_FILE, "w").write(name + "\n")
+        with open(ACTIVE_FILE) as f:
+            active = f.read().strip()
+        if active == src:
+            with open(ACTIVE_FILE, "w") as f:
+                f.write(name + "\n")
     except OSError:
         pass
     return name

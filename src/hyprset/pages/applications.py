@@ -5,6 +5,7 @@ import shutil
 
 from gi.repository import Adw, Gtk
 
+from .. import ui
 from ..confs import read_defaults, write_defaults
 from ..system import list_browsers, sh
 
@@ -38,26 +39,16 @@ class ApplicationsPage(Adw.PreferencesPage):
         defaults = read_defaults()
         for key, candidates in APP_CANDIDATES.items():
             installed = [c for c in candidates if shutil.which(c)]
-            current = defaults.get(key)
-            if current and current not in installed:
-                installed.insert(0, current)
-            row = Adw.ComboRow(title=APP_LABELS[key])
-            row.set_model(Gtk.StringList.new(installed))
-            if current in installed:
-                row.set_selected(installed.index(current))
+            row, installed = ui.combo_row(APP_LABELS[key], installed,
+                                          defaults.get(key))
             self.rows[key] = (row, installed)
             group.add(row)
 
         # Browser (xdg default; the bars' browser buttons use xdg-open)
-        self.browsers = list_browsers()
         cur = sh(["xdg-settings", "get", "default-web-browser"]).stdout.strip()
-        if cur and cur not in self.browsers:
-            self.browsers.insert(0, cur)
-        self.browser_row = Adw.ComboRow(title="Web browser")
-        self.browser_row.set_model(Gtk.StringList.new(
-            [b.removesuffix(".desktop") for b in self.browsers]))
-        if cur in self.browsers:
-            self.browser_row.set_selected(self.browsers.index(cur))
+        self.browser_row, self.browsers = ui.combo_row(
+            "Web browser", list_browsers(), cur,
+            display=lambda b: b.removesuffix(".desktop"))
         group.add(self.browser_row)
 
         apply_group = Adw.PreferencesGroup()

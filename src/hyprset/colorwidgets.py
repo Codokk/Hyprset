@@ -13,21 +13,8 @@ import shutil
 import cairo
 from gi.repository import Adw, Gdk, Gtk
 
+from .colorutil import hex8_from_rgba, rgba_from_argb
 from .system import Raw, gradient_lua, pick_color_async
-
-
-def rgba_from_argb(tok: str):
-    """Gdk.RGBA from an 8-digit AARRGGBB hex string."""
-    c = Gdk.RGBA()
-    a, r, g, b = (int(tok[i:i + 2], 16) for i in (0, 2, 4, 6))
-    c.red, c.green, c.blue, c.alpha = r / 255, g / 255, b / 255, a / 255
-    return c
-
-
-def rgba_to_hex(c) -> str:
-    """'RRGGBBAA' hex (the rgba(...) argument order) from a Gdk.RGBA."""
-    return "%02X%02X%02X%02X" % (round(c.red * 255), round(c.green * 255),
-                                 round(c.blue * 255), round(c.alpha * 255))
 
 
 def parse_gradient(s: str) -> tuple:
@@ -46,7 +33,8 @@ def parse_gradient(s: str) -> tuple:
     return colors, angle
 
 
-def _color_button(rgba, on_rgba):
+def color_button(rgba, on_rgba):
+    """ColorDialogButton (with alpha) calling on_rgba(Gdk.RGBA) on edits."""
     btn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=True),
                                 valign=Gtk.Align.CENTER)
     btn.set_rgba(rgba)
@@ -137,7 +125,7 @@ class GradientRow(Adw.ExpanderRow):
         eye = _eyedrop_button(lambda rgb, i=i: self._picked(i, rgb))
         if eye is not None:
             row.add_suffix(eye)
-        row.add_suffix(_color_button(
+        row.add_suffix(color_button(
             rgba, lambda c, i=i: self._stop_edited(i, c)))
         if len(self._colors) > 1:
             rm = Gtk.Button(icon_name="user-trash-symbolic",
@@ -186,8 +174,8 @@ class GradientRow(Adw.ExpanderRow):
         if self._loading:
             return
         self._preview.queue_draw()
-        self._on_change(gradient_lua([rgba_to_hex(c) for c in self._colors],
-                                     self._angle))
+        self._on_change(gradient_lua(
+            [hex8_from_rgba(c) for c in self._colors], self._angle))
 
     # ── preview ──────────────────────────────────────────────────────────────
 
@@ -233,7 +221,7 @@ class ColorRow(Adw.ActionRow):
         eye = _eyedrop_button(self._picked)
         if eye is not None:
             self.add_suffix(eye)
-        self._btn = _color_button(rgba_from_argb("ffffffff"), self._edited)
+        self._btn = color_button(rgba_from_argb("ffffffff"), self._edited)
         self.add_suffix(self._btn)
 
     def set_from_option(self, value: int):

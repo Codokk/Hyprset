@@ -7,8 +7,9 @@ theme — so you can borrow, say, a macOS backdrop for the warhammer theme.
 
 import os
 
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import GLib, Gtk
 
+from .. import ui
 from ..confs import active_theme, read_conf, write_conf_wallpaper
 from ..paths import IMAGE_EXT, THEMES_DIR, VIDEO_EXT, list_themes
 from ..system import apply_wallpaper_live, thumb_texture_async
@@ -148,15 +149,8 @@ class WallpaperPage(Gtk.Box):
             pic.set_paintable(tex)
 
     def browse(self, _btn):
-        dialog = Gtk.FileDialog(title="Choose wallpaper")
-        f = Gtk.FileFilter()
-        f.set_name("Images & video")
-        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp",
-                    "*.mp4", "*.webm", "*.mkv", "*.gif"):
-            f.add_pattern(pat)
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(f)
-        dialog.set_filters(filters)
+        dialog = ui.file_dialog("Choose wallpaper", "Images & video",
+                                ["*" + e for e in IMAGE_EXT + VIDEO_EXT])
         dialog.open(self.win, None, self._browsed)
 
     def _browsed(self, dialog, result):

@@ -8,89 +8,23 @@ existing — a missing matugen or swaync degrades exactly like it did in the
 shell script.
 """
 
-import json
 import os
 import shutil
-import subprocess
 import time
 
 from .confs import read_conf
 from .paths import ACTIVE_FILE, DATA_DIR, HOME, THEMES_DIR
+from .shell import apply_wallpaper, hypr_env, sh, spawn
 
 
 class SwitchError(Exception):
     pass
 
 
-def _sh(cmd, env=None):
-    """Run and capture; a missing binary degrades to returncode 127."""
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, env=env)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "",
-                                           f"{cmd[0]}: not found")
-
-
-def _spawn(cmd, env=None):
-    """Launch detached (daemon-style: waybar, mpvpaper, swaync)."""
-    try:
-        subprocess.Popen(cmd, env=env, start_new_session=True,
-                         stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
-    except FileNotFoundError:
-        pass
-
-
-def hypr_env() -> dict:
-    """Environment targeting the LIVE Hyprland instance.
-
-    $HYPRLAND_INSTANCE_SIGNATURE in our environment can be stale, and the
-    newest dir under $XDG_RUNTIME_DIR/hypr can be a crashed or nested
-    instance's leftover — so probe candidates with `hyprctl version` until
-    one answers. Falls back to the unmodified environment."""
-    env = dict(os.environ)
-    candidates = []
-    if env.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        candidates.append(env["HYPRLAND_INSTANCE_SIGNATURE"])
-    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    hyprdir = os.path.join(run, "hypr")
-    try:
-        dirs = sorted(
-            (d for d in os.listdir(hyprdir)
-             if os.path.isdir(os.path.join(hyprdir, d))),
-            key=lambda d: os.path.getmtime(os.path.join(hyprdir, d)),
-            reverse=True)
-        candidates += [d for d in dirs if d not in candidates]
-    except OSError:
-        pass
-    for sig in candidates:
-        probe = {**env, "HYPRLAND_INSTANCE_SIGNATURE": sig}
-        if _sh(["hyprctl", "version"], env=probe).returncode == 0:
-            return probe
-    return env
-
-
-def _apply_wallpaper(tdir: str, conf: dict, env: dict):
-    wallpaper = os.path.expanduser(conf.get("WALLPAPER", ""))
-    if not wallpaper or not os.path.isfile(wallpaper):
-        return
-    _sh(["pkill", "-SIGTERM", "mpvpaper"])
-    if conf.get("WP_TYPE") == "Animated":
-        time.sleep(0.3)
-        _spawn(["mpvpaper", "*", wallpaper, "--mpvpaper-opts=loop"], env)
-    else:
-        try:
-            monitors = [m["name"] for m in json.loads(
-                _sh(["hyprctl", "-j", "monitors"], env=env).stdout)]
-        except (json.JSONDecodeError, KeyError, TypeError):
-            monitors = []
-        for mon in monitors:
-            _sh(["hyprctl", "hyprpaper", "wallpaper",
-                 f"{mon},{wallpaper}"], env=env)
-    # Material You palette from the wallpaper; kitty live-reloads on SIGUSR1
-    _sh(["matugen", "image", wallpaper, "--mode", "dark",
-         "--prefer", "saturation", "--quiet"])
-    _sh(["pkill", "-SIGUSR1", "kitty"])
+def _apply_wallpaper(conf: dict, env: dict):
+    wallpaper = conf.get("WALLPAPER", "")
+    if wallpaper and os.path.isfile(wallpaper):
+        apply_wallpaper(wallpaper, conf.get("WP_TYPE") == "Animated", env)
 
 
 def _apply_waybar(tdir: str, env: dict):
@@ -102,9 +36,9 @@ def _apply_waybar(tdir: str, env: dict):
             f = os.path.join(src, fn)
             if os.path.isfile(f):
                 shutil.copy(f, os.path.join(dst, fn))
-    _sh(["pkill", "-SIGTERM", "waybar"])
+    sh(["pkill", "-SIGTERM", "waybar"])
     time.sleep(0.3)
-    _spawn(["waybar"], env)
+    spawn(["waybar"], env)
 
 
 def _apply_sounds(tdir: str, env: dict):
@@ -125,7 +59,7 @@ def _apply_sounds(tdir: str, env: dict):
         pass
     play = os.path.join(DATA_DIR, "scripts", "play-sound.sh")
     if os.access(play, os.X_OK):
-        _spawn([play, "switch"], env)
+        spawn([play, "switch"], env)
 
 
 def _apply_swaync(tdir: str, env: dict):
@@ -142,11 +76,11 @@ def _apply_swaync(tdir: str, env: dict):
         f = os.path.join(tdir, "swaync", fn)
         if os.path.isfile(f):
             shutil.copy(f, os.path.join(dst, fn))
-    if _sh(["pgrep", "-x", "swaync"]).returncode == 0:
-        _sh(["swaync-client", "--reload-config"], env=env)
-        _sh(["swaync-client", "--reload-css"], env=env)
+    if sh(["pgrep", "-x", "swaync"]).returncode == 0:
+        sh(["swaync-client", "--reload-config"], env=env)
+        sh(["swaync-client", "--reload-css"], env=env)
     else:
-        _spawn(["swaync"], env)
+        spawn(["swaync"], env)
 
 
 def switch(theme: str, notify: bool = True):
@@ -159,7 +93,7 @@ def switch(theme: str, notify: bool = True):
     env = hypr_env()
     conf = read_conf(theme)
 
-    _apply_wallpaper(tdir, conf, env)
+    _apply_wallpaper(conf, env)
     _apply_waybar(tdir, env)
 
     # Record the active theme, then reload: the Hyprland config picks up
@@ -169,11 +103,11 @@ def switch(theme: str, notify: bool = True):
     with open(ACTIVE_FILE, "w") as f:
         f.write(theme + "\n")
     if os.path.isfile(os.path.join(tdir, "hypr-conf.lua")):
-        _sh(["hyprctl", "reload"], env=env)
+        sh(["hyprctl", "reload"], env=env)
 
     _apply_sounds(tdir, env)
     _apply_swaync(tdir, env)
 
     if notify:
-        _sh(["notify-send", f"Theme: {theme}", "Applied successfully",
-             "-t", "2000"], env=env)
+        sh(["notify-send", f"Theme: {theme}", "Applied successfully",
+            "-t", "2000"], env=env)

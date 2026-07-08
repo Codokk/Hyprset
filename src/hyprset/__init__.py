@@ -6,7 +6,7 @@ gi.repository, so every entry point gets GTK 4 + libadwaita 1.
 
 import gi
 # Single source of truth
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 # 0.0.0 — Initial commit (TechOS Scripts)
 # 0.1.0 — GUI implementation (GTK 4 + libadwaita 1)
 # 0.2.0 — Transition from TechOS to Hyprset

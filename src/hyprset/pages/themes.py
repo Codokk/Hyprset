@@ -5,12 +5,12 @@ imports one from a tarball."""
 import os
 import tarfile
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
-from .. import style, switcher, themetools
+from .. import style, switcher, themetools, ui
+from ..colorutil import hex6_from_rgba, rgba_from_hex6
 from ..confs import active_theme, read_conf, write_conf_palette
-from ..paths import (HOME, IMAGE_EXT, KNOWN, PALETTE_KEYS,
-                     ordered_themes)
+from ..paths import IMAGE_EXT, KNOWN, PALETTE_KEYS, ordered_themes
 from ..system import dominant_palette, run_async, thumb_texture_async
 
 EDIT_KEYS = (
@@ -21,19 +21,6 @@ EDIT_KEYS = (
     ("TXT",  "Text",          "Foreground text"),
     ("TXT2", "Dim text",      "Secondary, muted text"),
 )
-
-
-def _rgba_from_hex(val: str) -> Gdk.RGBA:
-    rgba = Gdk.RGBA()
-    if not (val and rgba.parse("#" + val)):
-        rgba.parse("#808080")
-    return rgba
-
-
-def _hex_from_rgba(rgba: Gdk.RGBA) -> str:
-    return "%02X%02X%02X" % (round(rgba.red * 255),
-                             round(rgba.green * 255),
-                             round(rgba.blue * 255))
 
 
 # ── Theme editor ──────────────────────────────────────────────────────────────
@@ -61,7 +48,7 @@ class ThemeEditor(Adw.Window):
         self._existing = {k for k, _l, _s in EDIT_KEYS if conf.get(k)}
         self._touched = set()
         self.buttons = {}
-        self._wp = conf.get("WALLPAPER", "").replace("~", HOME)
+        self._wp = conf.get("WALLPAPER", "")
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar(show_start_title_buttons=False,
@@ -106,7 +93,7 @@ class ThemeEditor(Adw.Window):
             btn = Gtk.ColorDialogButton(
                 dialog=Gtk.ColorDialog(with_alpha=False),
                 valign=Gtk.Align.CENTER)
-            btn.set_rgba(_rgba_from_hex(conf.get(key, "")))
+            btn.set_rgba(rgba_from_hex6(conf.get(key, "")))
             btn.connect("notify::rgba",
                         lambda *_a, k=key: self._touched.add(k))
             row.add_suffix(btn)
@@ -130,10 +117,10 @@ class ThemeEditor(Adw.Window):
         for key, val in colors.items():
             btn = self.buttons.get(key)
             if btn is not None:
-                btn.set_rgba(_rgba_from_hex(val))
+                btn.set_rgba(rgba_from_hex6(val))
 
     def save(self, _btn):
-        colors = {k: _hex_from_rgba(self.buttons[k].get_rgba())
+        colors = {k: hex6_from_rgba(self.buttons[k].get_rgba())
                   for k, _l, _s in EDIT_KEYS
                   if k in self._existing or k in self._touched}
         if colors:
@@ -169,7 +156,7 @@ class ThemeCard(Gtk.Box):
                       margin_start=10, margin_end=10, hexpand=True)
 
         conf = read_conf(theme)
-        wp = conf.get("WALLPAPER", "").replace("~", HOME)
+        wp = conf.get("WALLPAPER", "")
         pic = Gtk.Picture()
         pic.add_css_class("theme-thumb")
         pic.set_size_request(240, 135)
@@ -242,19 +229,12 @@ class ThemesPage(Gtk.Box):
             group.add_action(act)
         self.insert_action_group("theme", group)
 
-        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
-                      margin_start=16, margin_end=16)
-        hint = Gtk.Label(
-            label="Click a card to switch — a card's ⋮ menu edits, "
-                  "duplicates, or exports it.", xalign=0, wrap=True)
-        hint.add_css_class("theme-sub")
-        bar.append(hint)
-        bar.append(Gtk.Box(hexpand=True))
         imp = Gtk.Button(label="Import Theme…")
         imp.set_tooltip_text("Add a theme from an exported .tar.gz")
         imp.connect("clicked", self.import_theme)
-        bar.append(imp)
-        self.append(bar)
+        self.append(ui.action_bar(
+            "Click a card to switch — a card's ⋮ menu edits, duplicates, "
+            "or exports it.", imp))
 
         self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE)
         self.flow.set_max_children_per_line(3)
@@ -371,14 +351,8 @@ class ThemesPage(Gtk.Box):
 
     # ── Import ──
     def import_theme(self, _btn):
-        dialog = Gtk.FileDialog(title="Import theme")
-        f = Gtk.FileFilter()
-        f.set_name("Theme tarballs")
-        for pat in ("*.tar.gz", "*.tgz", "*.tar"):
-            f.add_pattern(pat)
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(f)
-        dialog.set_filters(filters)
+        dialog = ui.file_dialog("Import theme", "Theme tarballs",
+                                ("*.tar.gz", "*.tgz", "*.tar"))
         dialog.open(self.win, None, self._import_done)
 
     def _import_done(self, dialog, result):

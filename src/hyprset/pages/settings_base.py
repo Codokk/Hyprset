@@ -8,9 +8,13 @@ hypr-settings.conf, which the Hyprland config applies on every load.
 
 from gi.repository import Adw, GLib, Gtk
 
+from .. import ui
 from ..colorwidgets import ColorRow, GradientRow
 from ..confs import active_theme, write_hypr_settings
 from ..system import apply_option_live, get_options, lua_value, sh
+
+_RELOAD_SETTLE_MS = 900   # hyprctl reload → options readable again
+_SWITCH_SETTLE_MS = 1800  # theme switch (reload + scripts) → settled
 
 
 class SchemaSettingsPage(Gtk.Box):
@@ -29,26 +33,19 @@ class SchemaSettingsPage(Gtk.Box):
             [opt[0] for entry in schema if not callable(entry)
              for opt in entry[2]])
 
-        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6,
-                      margin_start=16, margin_end=16)
-        hint = Gtk.Label(
-            label="Changes apply to this session only — press "
-                  "“Update Theme” to keep them in the active theme.",
-            xalign=0, hexpand=True, wrap=True)
-        hint.add_css_class("theme-sub")
-        bar.append(hint)
         self.revert_btn = Gtk.Button(label="Revert")
         self.revert_btn.set_sensitive(False)
         self.revert_btn.set_tooltip_text(
             "Reload Hyprland config, discarding session tweaks")
         self.revert_btn.connect("clicked", self.revert)
-        bar.append(self.revert_btn)
         self.update_btn = Gtk.Button(label="Update Theme")
         self.update_btn.add_css_class("suggested-action")
         self.update_btn.set_sensitive(False)
         self.update_btn.connect("clicked", self.persist)
-        bar.append(self.update_btn)
-        self.append(bar)
+        self.append(ui.action_bar(
+            "Changes apply to this session only — press “Update Theme” "
+            "to keep them in the active theme.",
+            self.revert_btn, self.update_btn))
 
         prefs = Adw.PreferencesPage()
         for group in (extra_groups or []):
@@ -208,13 +205,13 @@ class SchemaSettingsPage(Gtk.Box):
     def revert(self, _btn):
         self.pending.clear()
         sh(["hyprctl", "reload"])
-        GLib.timeout_add(900, self._refresh_values)
+        GLib.timeout_add(_RELOAD_SETTLE_MS, self._refresh_values)
         self.win.toast("Session tweaks discarded")
 
     def theme_switched(self):
         """A theme switch reloads the config; session tweaks are gone."""
         self.pending.clear()
-        GLib.timeout_add(1800, self._refresh_values)
+        GLib.timeout_add(_SWITCH_SETTLE_MS, self._refresh_values)
 
     def _refresh_values(self):
         self._loading = True
