@@ -4,14 +4,18 @@ Pin the GObject-introspection versions before any submodule imports
 gi.repository, so every entry point gets GTK 4 + libadwaita 1.
 """
 
+import ctypes
+ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
+
 import gi
 # Single source of truth
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 # 0.0.0 — Initial commit (TechOS Scripts)
 # 0.1.0 — GUI implementation (GTK 4 + libadwaita 1)
 # 0.2.0 — Transition from TechOS to Hyprset
 # 0.2.1 — Performance Optimizations
 # 0.2.2 — Remove unnecesary dependencies, focus on reusable components and modularity
+# 0.2.3 — nwg-displays overhaul, fixing display snapping and overlays.
 # 0.3.0 — Add Keybinding Support
 # 0.4.0 — Add Keybinding Support
 gi.require_version("Gtk", "4.0")

@@ -2,6 +2,10 @@
 
 Features on par with / beyond nwg-displays:
   • Visual overhead canvas — drag monitors to reposition with edge-snapping
+    (all edges + origin, nearest line wins), snap guides, hover/selection
+    highlighting and live position readout while dragging
+  • Identify — layer-shell overlays flash each monitor's name on the
+    physical screen when touched on the canvas / selected in the list
   • Enable / disable per monitor
   • Resolution + refresh rate (populated from Hyprland's availableModes)
   • Fractional scale (0.05 steps; Hyprland snaps to the nearest clean value)
@@ -25,8 +29,13 @@ import os
 import re
 import shutil
 import subprocess
+import gi
+# SEC: Version pinning
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Adw, Gdk, Gtk4LayerShell, GLib, Gtk, Pango, PangoCairo
 
-from gi.repository import Adw, GLib, Gtk, Pango, PangoCairo
+from gi.repository import Gtk4LayerShell
+
 
 from .. import ui
 from ..confs import (active_theme, read_docks, write_docks,
@@ -45,7 +54,8 @@ TRANSFORMS = [
     "Flipped 270° CW",
 ]
 
-# Per-monitor accent colours used by the canvas
+# Per-monitor accent colours used by the canvas.
+# Keep in sync with the .mon-ind-N border colors in style.py.
 _PALETTE = [
     (0.26, 0.52, 0.96),
     (0.20, 0.78, 0.35),
@@ -311,6 +321,66 @@ def _logical_rect(st):
     return st["x"], st["y"], w, h
 
 
+# ── Monitor indicators ────────────────────────────────────────────────────────
+
+def _gdk_monitor_for(name):
+    """The Gdk.Monitor whose connector matches a Hyprland output name."""
+    disp = Gdk.Display.get_default()
+    if disp is None:
+        return None
+    mons = disp.get_monitors()
+    for i in range(mons.get_n_items()):
+        m = mons.get_item(i)
+        if m.get_connector() == name:
+            return m
+    return None
+
+
+class MonitorIndicator(Gtk.Window):
+    """Layer-shell overlay flashed on the physical monitor, so the user
+    can tell which real screen the canvas box or list row they are
+    touching refers to (nwg-displays style)."""
+
+    def __init__(self, gdk_mon, name, sub, color_idx):
+        super().__init__()
+        self._timer = 0
+        Gtk4LayerShell.init_for_window(self)
+        Gtk4LayerShell.set_layer(self, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_monitor(self, gdk_mon)
+        Gtk4LayerShell.set_namespace(self, "hyprset-indicator")
+
+        self.add_css_class("mon-indicator-win")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.add_css_class("mon-indicator")
+        box.add_css_class(f"mon-ind-{color_idx % len(_PALETTE)}")
+        title = Gtk.Label(label=name)
+        title.add_css_class("title")
+        box.append(title)
+        if sub:
+            s = Gtk.Label(label=sub, ellipsize=Pango.EllipsizeMode.END,
+                          max_width_chars=40)
+            s.add_css_class("sub")
+            box.append(s)
+        self.set_child(box)
+
+    def flash(self, ms=1200):
+        self.set_visible(True)
+        if self._timer:
+            GLib.source_remove(self._timer)
+        self._timer = GLib.timeout_add(ms, self._hide)
+
+    def _hide(self):
+        self._timer = 0
+        self.set_visible(False)
+        return GLib.SOURCE_REMOVE
+
+    def dispose(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        self.destroy()
+
+
 # ── Canvas ────────────────────────────────────────────────────────────────────
 
 class DisplayCanvas(Gtk.DrawingArea):
@@ -332,6 +402,9 @@ class DisplayCanvas(Gtk.DrawingArea):
         self._drag_start = (0.0, 0.0)
         self._drag_vox = 0.0
         self._drag_voy = 0.0
+        self._selected = None
+        self._hover = None
+        self._guides = ([], [])   # snapped-to x/y lines, virtual coords
 
         self.set_draw_func(self._draw)
         self.set_hexpand(True)
@@ -343,8 +416,36 @@ class DisplayCanvas(Gtk.DrawingArea):
         drag.connect("drag-end", self._drag_end)
         self.add_controller(drag)
 
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._motion)
+        motion.connect("leave", self._motion_leave)
+        self.add_controller(motion)
+
     def refresh(self):
         self.queue_draw()
+
+    def set_selected(self, name):
+        """Highlight `name` on the canvas (kept in sync with the sidebar)."""
+        if self._selected != name:
+            self._selected = name
+            self.queue_draw()
+
+    # ── Hover ─────────────────────────────────────────────────────────────────
+
+    def _motion(self, _ctl, x, y):
+        if self._drag_name:
+            return
+        name = self._hit(x, y)
+        if name != self._hover:
+            self._hover = name
+            self.set_cursor_from_name("grab" if name else "default")
+            self.queue_draw()
+
+    def _motion_leave(self, _ctl):
+        if self._hover is not None:
+            self._hover = None
+            self.set_cursor_from_name("default")
+            self.queue_draw()
 
     # ── Drawing ───────────────────────────────────────────────────────────────
 
@@ -363,12 +464,16 @@ class DisplayCanvas(Gtk.DrawingArea):
         return x0, y0, x1, y1
 
     def _draw(self, _area, ctx, w, h):
-        pad = 16
-        x0, y0, x1, y1 = self._virt_extent()
-        vw, vh = max(x1 - x0, 1), max(y1 - y0, 1)
-        scale = min((w - 2 * pad) / vw, (h - 2 * pad) / vh)
-        self._vscale = scale
-        self._voff = (pad - x0 * scale, pad - y0 * scale)
+        # Freeze the view transform while a drag is in flight: refitting
+        # every frame makes monitors swim away from the cursor.
+        if self._drag_name is None:
+            pad = 16
+            x0, y0, x1, y1 = self._virt_extent()
+            vw, vh = max(x1 - x0, 1), max(y1 - y0, 1)
+            scale = min((w - 2 * pad) / vw, (h - 2 * pad) / vh)
+            self._vscale = scale
+            self._voff = (pad - x0 * scale, pad - y0 * scale)
+        scale = self._vscale
         ox, oy = self._voff
 
         # Background
@@ -376,24 +481,53 @@ class DisplayCanvas(Gtk.DrawingArea):
         ctx.rectangle(0, 0, w, h)
         ctx.fill()
 
-        for i, (name, st) in enumerate(self._states.items()):
+        # Snap guides (drawn under the monitors, spanning the canvas)
+        gx, gy = self._guides
+        if self._drag_name and (gx or gy):
+            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.45)
+            ctx.set_line_width(1.0)
+            ctx.set_dash([4.0, 4.0])
+            for vx in gx:
+                ctx.move_to(vx * scale + ox, 0)
+                ctx.line_to(vx * scale + ox, h)
+            for vy in gy:
+                ctx.move_to(0, vy * scale + oy)
+                ctx.line_to(w, vy * scale + oy)
+            ctx.stroke()
+            ctx.set_dash([])
+
+        # Selected monitor is drawn last so its highlight sits on top
+        ordered = [(i, n, s) for i, (n, s) in enumerate(self._states.items())]
+        ordered.sort(key=lambda t: t[1] == self._selected)
+
+        for i, name, st in ordered:
             r, g, b = _PALETTE[i % len(_PALETTE)]
             if st.get("disabled"):
                 r, g, b = 0.28, 0.28, 0.28
+            selected = name == self._selected
+            hover = name == self._hover or name == self._drag_name
             lx, ly, lw, lh = _logical_rect(st)
             cx = lx * scale + ox
             cy = ly * scale + oy
             cw = lw * scale
             ch = lh * scale
 
-            # Fill
-            ctx.set_source_rgba(r * 0.22, g * 0.22, b * 0.22, 1.0)
+            # Fill — brighter when hovered / selected
+            f = 0.36 if selected else 0.30 if hover else 0.22
+            ctx.set_source_rgba(r * f, g * f, b * f, 1.0)
             ctx.rectangle(cx, cy, cw, ch)
             ctx.fill()
 
+            # Selection glow just outside the border
+            if selected:
+                ctx.set_source_rgba(r, g, b, 0.35)
+                ctx.set_line_width(6.0)
+                ctx.rectangle(cx - 2, cy - 2, cw + 4, ch + 4)
+                ctx.stroke()
+
             # Border
             ctx.set_source_rgb(r, g, b)
-            ctx.set_line_width(2.0)
+            ctx.set_line_width(3.0 if selected else 2.0)
             ctx.rectangle(cx + 1, cy + 1, cw - 2, ch - 2)
             ctx.stroke()
 
@@ -407,12 +541,14 @@ class DisplayCanvas(Gtk.DrawingArea):
             ctx.move_to(cx + (cw - lw) / 2, cy + ch / 2 - lh)
             PangoCairo.show_layout(ctx, layout)
 
-            # Resolution / status sub-label
+            # Resolution / status sub-label; position while dragging
             layout2 = PangoCairo.create_layout(ctx)
             if st.get("disabled"):
                 sub = "Disabled"
             elif st.get("mirrorOf", "none") != "none":
                 sub = f"Mirrors {st['mirrorOf']}"
+            elif name == self._drag_name:
+                sub = f"{int(st['x'])}, {int(st['y'])}"
             else:
                 sub = f"{st['width']}×{st['height']}"
             layout2.set_text(sub)
@@ -433,35 +569,63 @@ class DisplayCanvas(Gtk.DrawingArea):
 
     def _hit(self, cx, cy):
         vx, vy = self._canvas_to_virt(cx, cy)
+
+        def contains(st):
+            lx, ly, lw, lh = _logical_rect(st)
+            return lx <= vx <= lx + lw and ly <= vy <= ly + lh
+
+        # Prefer the selected monitor when boxes overlap — it is drawn on
+        # top, so it should also be the one the cursor grabs.
+        sel = self._states.get(self._selected)
+        if sel is not None and not sel.get("disabled") and contains(sel):
+            return self._selected
         for name, st in reversed(list(self._states.items())):
             if st.get("disabled"):
                 continue
-            lx, ly, lw, lh = _logical_rect(st)
-            if lx <= vx <= lx + lw and ly <= vy <= ly + lh:
+            if contains(st):
                 return name
         return None
 
     # ── Edge snapping ─────────────────────────────────────────────────────────
 
     def _snap(self, name, x, y):
+        """Snap the dragged monitor's edges to every edge of every other
+        monitor plus the origin (nwg-displays style): both the leading and
+        trailing edge are candidates against each snap line, and the
+        nearest line within the threshold wins.  Records the engaged lines
+        in self._guides for the draw function."""
+        self._guides = ([], [])
         if self._vscale == 0:
             return x, y
         st = self._states[name]
         _, _, w, h = _logical_rect(st)
         thresh = _SNAP_PX / self._vscale
+        xlines, ylines = [0.0], [0.0]
         for oname, other in self._states.items():
             if oname == name or other.get("disabled"):
                 continue
-            ox2, oy2, ow, oh = _logical_rect(other)
-            for ex in (ox2, ox2 + ow, ox2 - w):
-                if abs(x - ex) < thresh:
-                    x = ex
-                    break
-            for ey in (oy2, oy2 + oh, oy2 - h):
-                if abs(y - ey) < thresh:
-                    y = ey
-                    break
-        return x, y
+            lx, ly, lw, lh = _logical_rect(other)
+            xlines += [lx, lx + lw]
+            ylines += [ly, ly + lh]
+
+        def nearest(pos, size, lines):
+            best = None    # (distance, snapped_pos, line)
+            for line in lines:
+                for cand in (line, line - size):   # leading / trailing edge
+                    d = abs(pos - cand)
+                    if d < thresh and (best is None or d < best[0]):
+                        best = (d, cand, line)
+            return best
+
+        bx = nearest(x, w, xlines)
+        by = nearest(y, h, ylines)
+        if bx is not None:
+            x = bx[1]
+            self._guides[0].append(bx[2])
+        if by is not None:
+            y = by[1]
+            self._guides[1].append(by[2])
+        return int(round(x)), int(round(y))
 
     # ── Drag ─────────────────────────────────────────────────────────────────
 
@@ -474,6 +638,7 @@ class DisplayCanvas(Gtk.DrawingArea):
             vx, vy = self._canvas_to_virt(x, y)
             self._drag_vox = vx - st["x"]
             self._drag_voy = vy - st["y"]
+            self.set_cursor_from_name("grabbing")
             self._on_selected(name)
 
     def _drag_update(self, gesture, dx, dy):
@@ -494,6 +659,10 @@ class DisplayCanvas(Gtk.DrawingArea):
             st = self._states[self._drag_name]
             self._on_moved(self._drag_name, st["x"], st["y"])
         self._drag_name = None
+        self._guides = ([], [])
+        self.set_cursor_from_name(
+            "grab" if self._hover else "default")
+        self.queue_draw()   # unfreeze the view transform
 
 
 # ── Per-monitor settings panel ────────────────────────────────────────────────
@@ -962,6 +1131,8 @@ class DisplaysPage(Gtk.Box):
         self._cd_source = 0
         self._cd_secs = 0
         self._dock_applied = None  # fingerprint auto-applied this session
+        self._indicators = {}      # {name: MonitorIndicator overlay}
+        self._suppress_flash = False  # don't flash overlays during _load
 
         # ── Top bar ───────────────────────────────────────────────────────────
         bar = ui.action_bar(
@@ -972,6 +1143,13 @@ class DisplaysPage(Gtk.Box):
         refresh_btn.set_tooltip_text("Re-read connected monitors")
         refresh_btn.connect("clicked", lambda _: self._load())
         bar.append(refresh_btn)
+
+        identify_btn = Gtk.Button(label="Identify")
+        identify_btn.set_tooltip_text(
+            "Flash each monitor's name on the physical screen")
+        identify_btn.connect("clicked", self._identify)
+        identify_btn.set_visible(True)
+        bar.append(identify_btn)
 
         self._dock_btn = Gtk.Button(label="Docked…")
         self._dock_btn.set_visible(False)
@@ -1088,12 +1266,41 @@ class DisplaysPage(Gtk.Box):
         self._panel_name = None
         self._right_scroll.set_child(self._placeholder)
         self._update_buttons()
+        self._rebuild_indicators()
 
         if mons:
+            self._suppress_flash = True
             self._mon_list.select_row(self._mon_list.get_row_at_index(0))
+            self._suppress_flash = False
 
         self._check_dock()
         return GLib.SOURCE_REMOVE
+
+    # ── Monitor indicators ────────────────────────────────────────────────────
+
+    def _rebuild_indicators(self):
+        """One hidden layer-shell overlay per enabled monitor, recreated on
+        every load since Gdk.Monitor objects change with the layout."""
+        for ind in self._indicators.values():
+            ind.dispose()
+        self._indicators = {}
+        for i, (name, st) in enumerate(self._states.items()):
+            if st.get("disabled"):
+                continue
+            gdk_mon = _gdk_monitor_for(name)
+            if gdk_mon is None:
+                continue
+            self._indicators[name] = MonitorIndicator(
+                gdk_mon, name, st.get("description") or "", i)
+
+    def _flash_indicator(self, name):
+        ind = self._indicators.get(name)
+        if ind is not None and not self._suppress_flash:
+            ind.flash()
+
+    def _identify(self, _btn):
+        for ind in self._indicators.values():
+            ind.flash(2000)
 
     # ── Docking ───────────────────────────────────────────────────────────────
 
@@ -1178,10 +1385,13 @@ class DisplaysPage(Gtk.Box):
             self._right_scroll.set_child(self._placeholder)
             self._panel = None
             self._panel_name = None
+            self._canvas.set_selected(None)
             return
         if row.mon_name not in self._states:
             return
         self._panel_name = row.mon_name
+        self._canvas.set_selected(row.mon_name)
+        self._flash_indicator(row.mon_name)
         self._refresh_panel()
 
     def _refresh_panel(self):

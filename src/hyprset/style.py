@@ -41,6 +41,31 @@ CSS = """
     font-size: 12px;
     opacity: 0.6;
 }
+window.mon-indicator-win {
+    background: transparent;
+}
+.mon-indicator {
+    background: rgba(18, 18, 22, 0.92);
+    border: 3px solid #4285f5;
+    border-radius: 16px;
+    padding: 18px 34px;
+}
+.mon-indicator .title {
+    font-size: 26px;
+    font-weight: 800;
+    color: white;
+}
+.mon-indicator .sub {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.65);
+}
+/* Border variants match _PALETTE in pages/displays.py */
+.mon-indicator.mon-ind-0 { border-color: #4285f5; }
+.mon-indicator.mon-ind-1 { border-color: #33c759; }
+.mon-indicator.mon-ind-2 { border-color: #f7733b; }
+.mon-indicator.mon-ind-3 { border-color: #ba54d4; }
+.mon-indicator.mon-ind-4 { border-color: #f5cc33; }
+.mon-indicator.mon-ind-5 { border-color: #3db8e6; }
 .palette-dot {
     border-radius: 999px;
     border: 1px solid alpha(@window_fg_color, 0.25);
