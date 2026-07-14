@@ -1,13 +1,13 @@
-"""Input page: keyboard layout, mouse/touchpad, gestures, cursor and
-per-device overrides.
+"""Devices page: keyboard layout, mouse/touchpad, gestures, cursor
+behavior, per-device overrides and printers. Cursor theme and size live
+on the Appearance page.
 
 Gesture and per-device state can't be read back from Hyprland, so those
 rows show the active theme's persisted values (hypr-settings.conf) over
-the base-config defaults; the cursor theme comes from gsettings.
+the base-config defaults.
 """
 
 import json
-import os
 import re
 import xml.etree.ElementTree as ET
 
@@ -16,12 +16,12 @@ from gi.repository import Adw, GLib, Gtk
 from ..confs import active_theme, read_hypr_settings
 from ..hypr_schema import (ACCEL_PROFILES, CURSOR_OPTIONS, GESTURE_OPTIONS,
                            INPUT_SCHEMA)
-from ..system import (apply_cursor_live, apply_gesture_live, get_option,
-                      gsettings_interface, sh)
+from ..shell import sh
+from ..system import apply_gesture_live, get_option
+from .printers import PrintersGroup
 from .settings_base import SchemaSettingsPage
 
 XKB_RULES = "/usr/share/X11/xkb/rules/evdev.xml"
-ICON_DIRS = ("~/.icons", "~/.local/share/icons", "/usr/share/icons")
 
 # Overrides offered per pointer device: (option, label, subtitle, kind,
 # extra, default). Defaults match Hyprland's own.
@@ -59,26 +59,6 @@ def _xkb_layouts() -> list:
     return sorted(layouts, key=lambda l: l[1])
 
 
-def _cursor_themes() -> list:
-    """Icon-dir themes usable with `hyprctl setcursor` — hyprcursor themes
-    (manifest.hl/.toml) plus classic XCursor themes (cursors/ dir)."""
-    themes = []
-    for base in ICON_DIRS:
-        base = os.path.expanduser(base)
-        try:
-            entries = os.listdir(base)
-        except OSError:
-            continue
-        for entry in entries:
-            d = os.path.join(base, entry)
-            if entry not in themes and (
-                    os.path.isfile(os.path.join(d, "manifest.hl"))
-                    or os.path.isfile(os.path.join(d, "manifest.toml"))
-                    or os.path.isdir(os.path.join(d, "cursors"))):
-                themes.append(entry)
-    return sorted(themes, key=str.lower)
-
-
 def _pointer_devices() -> list:
     """Pointer names from `hyprctl -j devices`. Consumer-control interfaces
     keyboards expose as pseudo-mice are filtered out."""
@@ -109,37 +89,24 @@ def _saved_devices(theme: str) -> dict:
     return saved
 
 
-def _current_cursor():
-    """(theme, size) from gsettings — the closest thing to a live query."""
-    gs = gsettings_interface()
-    theme = gs.get("cursor-theme", "")
-    try:
-        size = int(gs.get("cursor-size", ""))
-    except ValueError:
-        size = 24
-    return theme or os.environ.get("HYPRCURSOR_THEME", "Adwaita"), size
-
-
 def _searchable(row):
     row.set_enable_search(True)
     row.set_expression(
         Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
 
 
-class InputPage(SchemaSettingsPage):
+class DevicesPage(SchemaSettingsPage):
     def __init__(self, win):
         self._layouts = _xkb_layouts()
-        self._themes = []
         self.layout_row = None
         self.variant_row = None
         self.swipe_row = None
         self.fingers_row = None
-        self.cursor_theme_row = None
-        self.cursor_size_row = None
         self.device_rows = {}   # (device, option) -> (row, kind, extra, default)
         super().__init__(win, [self._layout_group] + INPUT_SCHEMA +
                               [self._gestures_group, self._cursor_group,
-                               self._devices_group])
+                               self._devices_group,
+                               lambda: PrintersGroup(win)])
 
     # ── keyboard layout ──────────────────────────────────────────────────────
 
@@ -248,37 +215,11 @@ class InputPage(SchemaSettingsPage):
     def _cursor_group(self):
         group = Adw.PreferencesGroup(
             title="Cursor",
-            description="Theme and size cover Hyprland and GTK apps")
-        self._themes = _cursor_themes()
-        theme, size = _current_cursor()
-        if self._themes:
-            self.cursor_theme_row = Adw.ComboRow(title="Cursor theme")
-            self.cursor_theme_row.set_model(Gtk.StringList.new(self._themes))
-            _searchable(self.cursor_theme_row)
-            if theme in self._themes:
-                self.cursor_theme_row.set_selected(self._themes.index(theme))
-            self.cursor_theme_row.connect(
-                "notify::selected", lambda r, _p: self._cursor_changed())
-            group.add(self.cursor_theme_row)
-
-            self.cursor_size_row = Adw.SpinRow.new_with_range(16, 72, 2)
-            self.cursor_size_row.set_title("Cursor size")
-            self.cursor_size_row.set_value(size)
-            self.cursor_size_row.connect(
-                "notify::value", lambda r, _p: self._cursor_changed())
-            group.add(self.cursor_size_row)
-        if not self._add_rows(group, CURSOR_OPTIONS) and not self._themes:
+            description="Pointer behavior — theme and size live on the "
+                        "Appearance page")
+        if not self._add_rows(group, CURSOR_OPTIONS):
             return None
         return group
-
-    def _cursor_changed(self):
-        if self._loading:
-            return
-        theme = self._themes[self.cursor_theme_row.get_selected()]
-        size = int(self.cursor_size_row.get_value())
-        apply_cursor_live(theme, size)
-        self.pending["setcursor"] = f"{theme} {size}"
-        self._update_buttons()
 
     # ── per-device overrides ─────────────────────────────────────────────────
 
@@ -322,11 +263,6 @@ class InputPage(SchemaSettingsPage):
             enabled, fingers = self._saved_gesture()
             self.swipe_row.set_active(enabled)
             self.fingers_row.set_value(fingers)
-        if self.cursor_theme_row is not None:
-            theme, size = _current_cursor()
-            if theme in self._themes:
-                self.cursor_theme_row.set_selected(self._themes.index(theme))
-            self.cursor_size_row.set_value(size)
         saved = _saved_devices(active_theme())
         for (name, opt), (row, kind, extra, default) in \
                 self.device_rows.items():

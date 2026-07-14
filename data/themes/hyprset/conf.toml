@@ -1,0 +1,29 @@
+# Hyprset house theme — shipped with the package and seeded on first
+# run. A quiet dark blue/purple look that works on any hardware.
+[Colors]
+PRI="1A1B26"   # base
+SEC="24283B"   # surface
+ACC="7AA2F7"   # blue
+ACC2="BB9AF7"  # purple
+TXT="C0CAF5"   # text
+TXT2="9AA5CE"  # muted text
+
+[Colors.Dark]
+PRI="1A1B26"
+SEC="24283B"
+ACC="7AA2F7"
+ACC2="BB9AF7"
+TXT="C0CAF5"
+TXT2="9AA5CE"
+
+[Colors.Light]
+PRI="E1E2E7"
+SEC="C8CAD3"
+ACC="2E7DE9"
+ACC2="9854F1"
+TXT="3760BF"
+TXT2="6172B0"
+
+[Wallpaper]
+WP_TYPE="Static" # Static or Animated (mpvpaper or hyprpaper)
+WALLPAPER="~/Pictures/Wallpapers/hyprset-default.png"

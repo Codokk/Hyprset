@@ -1,11 +1,12 @@
-"""Networking page: Wi-Fi, VPN and airplane mode (NetworkManager),
-Bluetooth (overskride).
+"""Networking page: Wi-Fi, VPN, airplane mode (NetworkManager) and
+Bluetooth (BlueZ).
 
 Wi-Fi/VPN controls use nmcli, airplane mode uses rfkill (the rfkill device
 carries the uaccess tag, so seated users can write it without polkit).
-Bluetooth power and paired-device listing use bluetoothctl; full device
-management is delegated to overskride. Secured networks trigger a password
-dialog before attempting nmcli connect.
+Bluetooth is fully inline through bluetoothctl's non-interactive mode:
+scan, pair (JustWorks — devices that demand a passkey display need a
+richer agent), trust, connect and remove. Secured networks trigger a
+password dialog before attempting nmcli connect.
 
 All status reads (nmcli dev wifi can take seconds mid-scan) run in worker
 threads via run_async; each section drops stale results with a sequence
@@ -13,12 +14,13 @@ counter and only touches widgets back on the main loop.
 """
 
 import shutil
-import subprocess
 
 from gi.repository import Adw, GLib, Gtk
 
-from ..system import run_async, sh
-from ..ui import clear_listbox as _clear_listbox
+from .. import ui
+from ..shell import sh
+from ..system import run_async
+from ..ui import clear_listbox
 
 
 # ── nmcli / bluetoothctl helpers ──────────────────────────────────────────────
@@ -148,13 +150,48 @@ def _bt_powered():
     return False
 
 
-def _bt_paired():
+def _bt_devices(kind: str) -> list:
+    """[(mac, name)] from `bluetoothctl devices <kind>` (Paired,
+    Connected, or "" for everything bluetoothctl has seen)."""
+    cmd = ["bluetoothctl", "devices"] + ([kind] if kind else [])
     devices = []
-    for line in sh(["bluetoothctl", "paired-devices"]).stdout.splitlines():
+    for line in sh(cmd).stdout.splitlines():
         parts = line.strip().split(" ", 2)
         if len(parts) == 3 and parts[0] == "Device":
             devices.append((parts[1], parts[2]))
     return devices
+
+
+def _bt_paired():
+    """[(mac, name, connected)] for the paired list."""
+    connected = {mac for mac, _n in _bt_devices("Connected")}
+    return [(mac, name, mac in connected)
+            for mac, name in _bt_devices("Paired")]
+
+
+def _bt_scan() -> list:
+    """Block scanning for a few seconds, then report discovered,
+    unpaired devices that broadcast a real name (a name that's just the
+    MAC with dashes is an anonymous beacon — noise)."""
+    sh(["bluetoothctl", "--timeout", "10", "scan", "on"], timeout=30)
+    paired = {mac for mac, _n in _bt_devices("Paired")}
+    found = []
+    for mac, name in _bt_devices(""):
+        if mac not in paired and name.replace("-", ":") != mac:
+            found.append((mac, name))
+    return found
+
+
+def _bt_pair(mac: str) -> str:
+    """Pair + trust + connect. Returns "" or a short error."""
+    r = sh(["bluetoothctl", "--timeout", "45", "pair", mac], timeout=60)
+    out = (r.stdout or "") + (r.stderr or "")
+    if "Pairing successful" not in out and "AlreadyExists" not in out:
+        return out.strip().splitlines()[-1][:120] if out.strip() \
+            else "pairing failed"
+    sh(["bluetoothctl", "trust", mac], timeout=15)
+    sh(["bluetoothctl", "--timeout", "20", "connect", mac], timeout=30)
+    return ""
 
 
 def _signal_icon(sig):
@@ -224,7 +261,7 @@ class NetworkingPage(Gtk.Box):
         self._wired_status = Adw.ExpanderRow(title="Wired")
         self._wired_status.add_prefix(
             Gtk.Image.new_from_icon_name("network-wired-symbolic"))
-        self._wired_rows = []
+        self._wired_rows = ui.RowSet(self._wired_status)
         self._wired_box.append(self._wired_status)
 
         # Hidden until the async device probe says an ethernet port exists.
@@ -253,7 +290,7 @@ class NetworkingPage(Gtk.Box):
         # rebuilt on every refresh.
         self._wifi_status = Adw.ExpanderRow(title="Not connected")
         self._wifi_status.add_prefix(self._wifi_icon)
-        self._detail_rows = []
+        self._detail_rows = ui.RowSet(self._wifi_status)
         wifi_static.append(self._wifi_status)
 
         rescan_btn = Gtk.Button(icon_name="view-refresh-symbolic",
@@ -292,23 +329,26 @@ class NetworkingPage(Gtk.Box):
             self._bt_sw.set_subtitle("BlueZ is not installed")
         bt_static.append(self._bt_sw)
 
-        overskride_row = Adw.ActionRow(
-            title="Open Bluetooth Manager",
-            subtitle="Manage devices, pairing and trust with overskride")
-        overskride_row.set_activatable(True)
-        overskride_row.add_suffix(
-            Gtk.Image.new_from_icon_name("go-next-symbolic"))
-        overskride_row.connect("activated", lambda _: self._open_overskride())
-        bt_static.append(overskride_row)
-
         self._bt_list = Gtk.ListBox()
         self._bt_list.add_css_class("boxed-list")
         self._bt_list.set_selection_mode(Gtk.SelectionMode.NONE)
+
+        self._bt_avail = Gtk.ListBox()
+        self._bt_avail.add_css_class("boxed-list")
+        self._bt_avail.set_selection_mode(Gtk.SelectionMode.NONE)
+
+        self._scan_btn = Gtk.Button(label="Scan")
+        self._scan_btn.add_css_class("pill")
+        self._scan_btn.connect("clicked", self._bt_scan_clicked)
+        if shutil.which("bluetoothctl") is None:
+            self._scan_btn.set_sensitive(False)
 
         outer.append(_heading("Bluetooth"))
         outer.append(bt_static)
         outer.append(_heading("Paired Devices"))
         outer.append(self._bt_list)
+        outer.append(_heading("Nearby Devices", self._scan_btn))
+        outer.append(self._bt_avail)
 
         clamp.set_child(outer)
         scroll.set_child(clamp)
@@ -367,15 +407,13 @@ class NetworkingPage(Gtk.Box):
         if row.get_active():
             GLib.timeout_add(2000, self._refresh_wifi)
         else:
-            _clear_listbox(self._net_list)
+            clear_listbox(self._net_list)
             self._wifi_status.set_title("Wi-Fi disabled")
             self._wifi_status.set_subtitle("")
 
     def _refresh_wifi(self, rescan=False):
-        _clear_listbox(self._net_list)
-        for r in self._detail_rows:
-            self._wifi_status.remove(r)
-        self._detail_rows = []
+        clear_listbox(self._net_list)
+        self._detail_rows.clear()
         placeholder = Adw.ActionRow(title="Scanning…")
         placeholder.set_sensitive(False)
         self._net_list.append(placeholder)
@@ -395,10 +433,8 @@ class NetworkingPage(Gtk.Box):
         self._fetch("wifi", work, self._apply_wifi)
 
     def _apply_wifi(self, data):
-        _clear_listbox(self._net_list)
-        for r in self._detail_rows:
-            self._wifi_status.remove(r)
-        self._detail_rows = []
+        clear_listbox(self._net_list)
+        self._detail_rows.clear()
 
         if not data or not data["enabled"]:
             self._wifi_status.set_enable_expansion(False)
@@ -445,9 +481,7 @@ class NetworkingPage(Gtk.Box):
         self._fetch("wired", work, self._apply_wired)
 
     def _apply_wired(self, state):
-        for r in self._wired_rows:
-            self._wired_status.remove(r)
-        self._wired_rows = []
+        self._wired_rows.clear()
 
         dev, connected, info = state or ("", False, {})
         self._wired_heading.set_visible(bool(dev))
@@ -458,8 +492,7 @@ class NetworkingPage(Gtk.Box):
             self._wired_status.set_title(info.get("connection") or "Wired")
             self._wired_status.set_subtitle(f"Connected · {dev}")
             for row in _property_rows(info):
-                self._wired_status.add_row(row)
-                self._wired_rows.append(row)
+                self._wired_rows.add(row)
             self._wired_status.set_enable_expansion(True)
         else:
             self._wired_status.set_title("Cable unplugged")
@@ -469,8 +502,7 @@ class NetworkingPage(Gtk.Box):
 
     def _fill_details(self, ssid, info):
         for row in _property_rows(info):
-            self._wifi_status.add_row(row)
-            self._detail_rows.append(row)
+            self._detail_rows.add(row)
 
         conname = info.get("connection") or ssid
         act = Adw.ActionRow()
@@ -483,8 +515,7 @@ class NetworkingPage(Gtk.Box):
         forget.add_css_class("destructive-action")
         forget.connect("clicked", lambda _b: self._forget_wifi(conname))
         act.add_suffix(forget)
-        self._wifi_status.add_row(act)
-        self._detail_rows.append(act)
+        self._detail_rows.add(act)
 
     def _make_wifi_row(self, net, saved):
         row = Adw.ActionRow(title=net["ssid"])
@@ -496,13 +527,9 @@ class NetworkingPage(Gtk.Box):
             row.add_suffix(
                 Gtk.Image.new_from_icon_name("channel-secure-symbolic"))
         if net["ssid"] in saved:
-            fbtn = Gtk.Button(icon_name="user-trash-symbolic",
-                              valign=Gtk.Align.CENTER,
-                              tooltip_text="Forget this network")
-            fbtn.add_css_class("flat")
-            fbtn.connect("clicked",
-                         lambda _b, n=net["ssid"]: self._forget_wifi(n))
-            row.add_suffix(fbtn)
+            row.add_suffix(ui.trash_button(
+                lambda _b, n=net["ssid"]: self._forget_wifi(n),
+                tooltip="Forget this network"))
         btn = Gtk.Button(label="Connect", valign=Gtk.Align.CENTER)
         btn.add_css_class("pill")
         btn.connect("clicked",
@@ -624,7 +651,7 @@ class NetworkingPage(Gtk.Box):
         self._fetch("vpn", _vpns, self._apply_vpn)
 
     def _apply_vpn(self, vpns):
-        _clear_listbox(self._vpn_list)
+        clear_listbox(self._vpn_list)
         if not vpns:
             row = Adw.ActionRow(
                 title="No VPN connections",
@@ -682,30 +709,89 @@ class NetworkingPage(Gtk.Box):
         self._fetch("bt", work, self._apply_bt)
 
     def _apply_bt(self, devices):
-        _clear_listbox(self._bt_list)
-        for addr, name in devices or []:
-            row = Adw.ActionRow(title=name, subtitle=addr)
-            row.add_prefix(
-                Gtk.Image.new_from_icon_name("bluetooth-active-symbolic"))
-            btn = Gtk.Button(label="Connect", valign=Gtk.Align.CENTER)
+        clear_listbox(self._bt_list)
+        if not devices:
+            row = Adw.ActionRow(title="No paired devices",
+                                subtitle="Scan below to pair one")
+            self._bt_list.append(row)
+            return
+        for addr, name, connected in devices:
+            row = Adw.ActionRow(title=name,
+                                subtitle=f"{addr}"
+                                         f"{'  ·  connected' if connected else ''}")
+            row.add_prefix(Gtk.Image.new_from_icon_name(
+                "bluetooth-active-symbolic" if connected
+                else "bluetooth-disabled-symbolic"))
+            btn = Gtk.Button(
+                label="Disconnect" if connected else "Connect",
+                valign=Gtk.Align.CENTER)
             btn.add_css_class("pill")
-            btn.connect("clicked", lambda _b, a=addr: self._bt_connect(a))
+            btn.connect("clicked", lambda _b, a=addr, c=connected:
+                        self._bt_connect(a, not c))
             row.add_suffix(btn)
+            row.add_suffix(ui.trash_button(
+                lambda _b, a=addr: self._bt_remove(a)))
             self._bt_list.append(row)
 
-    def _bt_connect(self, addr):
-        self.win.toast("Connecting Bluetooth device…")
+    def _bt_connect(self, addr, connect=True):
+        verb = "connect" if connect else "disconnect"
+        self.win.toast(f"{verb.capitalize()}ing Bluetooth device…")
 
         def done(r):
-            self.win.toast(
-                "Bluetooth device connected"
-                if r and r.returncode == 0
-                else "Connection failed — try overskride for details")
+            self.win.toast("Bluetooth device "
+                           f"{verb}ed" if r and r.returncode == 0
+                           else f"Bluetooth {verb} failed")
+            self._refresh_bt()
 
-        run_async(lambda: sh(["bluetoothctl", "connect", addr]), done)
+        run_async(lambda: sh(["bluetoothctl", "--timeout", "20", verb,
+                              addr], timeout=30), done)
 
-    def _open_overskride(self):
-        try:
-            subprocess.Popen(["overskride"])
-        except FileNotFoundError:
-            self.win.toast("overskride not found in PATH")
+    def _bt_remove(self, addr):
+        def done(_r):
+            self.win.toast("Device removed")
+            self._refresh_bt()
+
+        run_async(lambda: sh(["bluetoothctl", "remove", addr],
+                             timeout=15), done)
+
+    def _bt_scan_clicked(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label("Scanning…")
+        clear_listbox(self._bt_avail)
+        self._bt_avail.append(Adw.ActionRow(
+            title="Scanning for 10 seconds…"))
+
+        def done(found):
+            btn.set_sensitive(True)
+            btn.set_label("Scan")
+            clear_listbox(self._bt_avail)
+            if not found:
+                self._bt_avail.append(Adw.ActionRow(
+                    title="Nothing new found",
+                    subtitle="Put the device in pairing mode and scan "
+                             "again"))
+                return
+            for mac, name in found:
+                row = Adw.ActionRow(title=name, subtitle=mac)
+                pair = Gtk.Button(label="Pair", valign=Gtk.Align.CENTER)
+                pair.add_css_class("pill")
+                pair.connect("clicked", lambda _b, m=mac, r=row:
+                             self._bt_pair_clicked(m, r))
+                row.add_suffix(pair)
+                self._bt_avail.append(row)
+
+        run_async(_bt_scan, done)
+
+    def _bt_pair_clicked(self, mac, row):
+        row.set_subtitle(f"{mac}  ·  pairing…")
+
+        def done(err):
+            if err:
+                self.win.toast(f"Pairing failed: {err}")
+                row.set_subtitle(mac)
+            else:
+                self.win.toast("Paired and connected")
+                self._bt_avail.remove(row)
+                self._refresh_bt()
+
+        run_async(lambda: _bt_pair(mac), done)

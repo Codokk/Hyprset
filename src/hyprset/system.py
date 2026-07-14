@@ -1,8 +1,7 @@
 """GTK-side hyprctl helpers, worker-thread plumbing, thumbnail cache.
 
 Process helpers live in shell.py (GTK-free, shared with the switcher and
-CLI); `sh` is re-exported here because every page imports it from this
-module.
+CLI).
 """
 
 import concurrent.futures
@@ -16,8 +15,71 @@ import traceback
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib
 
 from . import shell
-from .paths import THUMB_CACHE
-from .shell import sh  # noqa: F401 — re-export for the pages
+from .paths import CONFIG_HOME, THUMB_CACHE
+from .shell import Raw, lua_value, sh
+
+HYPRLAND_CONF = os.path.join(CONFIG_HOME, "hypr", "hyprland.conf")
+
+_classic_parser = None
+
+
+def classic_parser() -> bool:
+    """True when `hyprctl keyword` works (classic conf parser). Probed
+    once with a no-op unbind; the Lua fork rejects keyword entirely
+    ("keyword can't work with non-legacy parsers"). Shared by the pages
+    that manage sourced conf snippets (keybinds, window rules, workspace
+    rules)."""
+    global _classic_parser
+    if _classic_parser is None:
+        r = sh(["hyprctl", "keyword", "unbind", ",hyprset_probe"])
+        out = (r.stdout or "") + (r.stderr or "")
+        _classic_parser = "non-legacy" not in out
+    return _classic_parser
+
+
+def ensure_sourced(managed_file: str, comment: str):
+    """Make hyprland.conf source `managed_file`, creating the file first —
+    Hyprland errors out on sourcing a path that doesn't exist. Classic
+    parser only; callers gate on classic_parser()."""
+    if not os.path.isfile(managed_file):
+        os.makedirs(os.path.dirname(managed_file), exist_ok=True)
+        with open(managed_file, "w") as f:
+            f.write(f"# {comment}\n")
+    home = os.path.expanduser("~")
+    display = ("~" + managed_file[len(home):]
+               if managed_file.startswith(home + "/") else managed_file)
+    line = f"source = {display}"
+    try:
+        with open(HYPRLAND_CONF) as f:
+            if line in f.read():
+                return
+        with open(HYPRLAND_CONF, "a") as f:
+            f.write(f"\n# {comment}\n{line}\n")
+    except OSError:
+        pass
+
+
+def read_managed_conf(path: str, pattern: str) -> list:
+    """Tuples of regex groups, one per matching line of a Hyprset-managed
+    conf snippet; a missing file reads as empty. Shared by keybinds,
+    window rules and workspace rules so their formats can't drift."""
+    entries = []
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(pattern, line.strip())
+                if m:
+                    entries.append(tuple(g.strip() for g in m.groups()))
+    except OSError:
+        pass
+    return entries
+
+
+def write_managed_conf(path: str, comment: str, template: str, entries):
+    """Rewrite a managed snippet: `# comment`, then one formatted line
+    per entry. Atomic — these files are sourced by hyprland.conf."""
+    shell.atomic_write(path, f"# {comment}\n" + "".join(
+        template.format(*e) + "\n" for e in entries))
 
 
 def run_async(work, callback=None, pool=None):
@@ -138,20 +200,6 @@ def gsettings_interface() -> dict:
         if len(parts) == 3:
             values[parts[1]] = parts[2].strip().strip("'")
     return values
-
-
-class Raw(str):
-    """A pre-formatted Lua snippet; lua_value passes it through unquoted."""
-
-
-def lua_value(v) -> str:
-    if isinstance(v, Raw):
-        return str(v)
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return f"{v:g}" if isinstance(v, float) else str(v)
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def apply_option_live(key: str, value):

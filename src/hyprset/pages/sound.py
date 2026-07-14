@@ -19,7 +19,9 @@ import subprocess
 
 from gi.repository import Adw, GLib, Gtk
 
-from ..system import run_async, sh
+from .. import ui
+from ..shell import sh
+from ..system import run_async
 
 SOUND_DIR = "/usr/share/sounds/freedesktop/stereo"
 CHANNEL_SOUNDS = {
@@ -164,8 +166,6 @@ class SoundPage(Adw.PreferencesPage):
         self._sources = []
         self._streams = []
         self._cards = []
-        self._stream_rows = []
-        self._card_rows = []
         self._load_seq = 0
         self._poll_pending = False
 
@@ -234,12 +234,14 @@ class SoundPage(Adw.PreferencesPage):
             title="Applications",
             description="Playback volume per application")
         self.add(self._mixer_group)
+        self._stream_rows = ui.RowSet(self._mixer_group)
 
         # ── Profiles ──────────────────────────────────────────────────────────
         self._profiles_group = Adw.PreferencesGroup(
             title="Device profiles",
             description="Card output mode — HDMI, analog, surround, off")
         self.add(self._profiles_group)
+        self._card_rows = ui.RowSet(self._profiles_group)
 
         # ── Advanced ──────────────────────────────────────────────────────────
         adv_group = Adw.PreferencesGroup(title="Advanced")
@@ -416,15 +418,12 @@ class SoundPage(Adw.PreferencesPage):
     # ── Mixer ─────────────────────────────────────────────────────────────────
 
     def _rebuild_streams(self):
-        for row in self._stream_rows:
-            self._mixer_group.remove(row)
-        self._stream_rows = []
+        self._stream_rows.clear()
 
         if not self._streams:
             row = Adw.ActionRow(title="No applications are playing audio")
             row.add_css_class("dim-label")
-            self._mixer_group.add(row)
-            self._stream_rows.append(row)
+            self._stream_rows.add(row)
             return
 
         theme = Gtk.IconTheme.get_for_display(self.get_display())
@@ -460,8 +459,7 @@ class SoundPage(Adw.PreferencesPage):
                         "1" if b.get_active() else "0"]))
             row.add_suffix(mute)
 
-            self._mixer_group.add(row)
-            self._stream_rows.append(row)
+            self._stream_rows.add(row)
 
     def _poll_streams(self):
         """Keep the mixer in sync with apps starting/stopping playback.
@@ -490,9 +488,7 @@ class SoundPage(Adw.PreferencesPage):
     # ── Profiles ──────────────────────────────────────────────────────────────
 
     def _rebuild_cards(self):
-        for row in self._card_rows:
-            self._profiles_group.remove(row)
-        self._card_rows = []
+        self._card_rows.clear()
 
         for card in self._cards:
             row = Adw.ComboRow(title=card["description"])
@@ -502,8 +498,7 @@ class SoundPage(Adw.PreferencesPage):
                           if idx == card["active"]), 0)
             row.set_selected(active)
             row.connect("notify::selected", self._profile_changed, card)
-            self._profiles_group.add(row)
-            self._card_rows.append(row)
+            self._card_rows.add(row)
 
     def _profile_changed(self, row, _p, card):
         if self._loading:

@@ -38,10 +38,14 @@ from gi.repository import Gtk4LayerShell
 
 
 from .. import ui
-from ..confs import (active_theme, read_docks, write_docks,
-                     write_monitor_conf)
+from ..confs import read_docks, write_docks
+from ..monitorctl import (apply_monitor as _apply_monitor,
+                          dock_fingerprint as _dock_fingerprint,
+                          ensure_sourced, is_internal as _is_internal,
+                          profile_state as _profile_state, save_monitors)
 from ..paths import HOME
-from ..system import lua_value, run_async, sh
+from ..shell import sh
+from ..system import run_async
 
 TRANSFORMS = [
     "Normal (0°)",
@@ -75,8 +79,6 @@ CM_LABELS = ["Auto", "sRGB (default)", "Wide gamut", "EDID primaries",
 _MODE_KEYS = ("width", "height", "refreshRate", "scale", "transform",
               "disabled", "mirrorOf", "bitdepth", "cm")
 _REVERT_SECS = 15
-
-_INTERNAL_PREFIXES = ("eDP", "LVDS", "DSI")
 
 _HAS_DDCUTIL = shutil.which("ddcutil") is not None
 _HAS_HYPRSUNSET = shutil.which("hyprsunset") is not None
@@ -122,112 +124,10 @@ def _parse_modes(mode_strs):
     return {res: sorted(rates, reverse=True) for res, rates in by_res.items()}
 
 
-def _mon_keyword(st, output=None):
-    """Build the hyprctl monitor keyword payload from a state dict.
-    `output` overrides the selector (e.g. a desc: address)."""
-    out = output or st["name"]
-    if st.get("disabled"):
-        return f"{out},disable"
-    res = f"{st['width']}x{st['height']}"
-    rate = st.get("refreshRate", 60.0)
-    x, y = int(st.get("x", 0)), int(st.get("y", 0))
-    scale = st.get("scale", 1.0)
-    kw = f"{out},{res}@{rate:.2f},{x}x{y},{scale:g}"
-    mirror = st.get("mirrorOf", "none")
-    if mirror and mirror != "none":
-        kw += f",mirror,{mirror}"
-    if int(st.get("bitdepth", 8)) == 10:
-        kw += ",bitdepth,10"
-    cm = st.get("cm", "srgb")
-    if cm and cm != "srgb":
-        kw += f",cm,{cm}"
-    if float(st.get("sdrbrightness", 1.0)) != 1.0:
-        kw += f",sdrbrightness,{st['sdrbrightness']:g}"
-    if float(st.get("sdrsaturation", 1.0)) != 1.0:
-        kw += f",sdrsaturation,{st['sdrsaturation']:g}"
-    t = int(st.get("transform", 0))
-    if t:
-        kw += f",transform,{t}"
-    if st.get("vrr"):
-        kw += ",vrr,1"
-    return kw
-
-
-def _mon_lua(st, output=None):
-    """Build an hl.monitor({...}) call for Lua-config Hyprland.  Every
-    field is set explicitly: unlike the keyword (which replaces the whole
-    rule), eval merges onto the live monitor, so an omitted field would
-    keep its previous value instead of resetting to the default."""
-    out = lua_value(str(output or st["name"]))
-    if st.get("disabled"):
-        return f"hl.monitor({{ output = {out}, disabled = true }})"
-    fields = [
-        f"output = {out}",
-        f'mode = "{st["width"]}x{st["height"]}'
-        f'@{st.get("refreshRate", 60.0):.2f}"',
-        f'position = "{int(st.get("x", 0))}x{int(st.get("y", 0))}"',
-        f'scale = {st.get("scale", 1.0):g}',
-        f'transform = {int(st.get("transform", 0))}',
-        f'bitdepth = {int(st.get("bitdepth", 8))}',
-        f'cm = {lua_value(str(st.get("cm", "srgb") or "srgb"))}',
-        f'sdrbrightness = {float(st.get("sdrbrightness", 1.0)):g}',
-        f'sdrsaturation = {float(st.get("sdrsaturation", 1.0)):g}',
-        f'vrr = {1 if st.get("vrr") else 0}',
-        f'mirror = {lua_value(str(st.get("mirrorOf", "none") or "none"))}',
-        "disabled = false",
-    ]
-    return "hl.monitor({ " + ", ".join(fields) + " })"
-
-
-_use_eval = None  # None until the first apply detects the config parser
-
-
-def _apply_monitor(st, output=None):
-    """Apply one monitor state to the running session; returns an error
-    string or "".  Legacy installs take the monitor keyword; Lua-config
-    Hyprland rejects keywords, so those go through hl.monitor eval
-    (detected once on the first apply)."""
-    global _use_eval
-    if _use_eval is None:
-        r = sh(["hyprctl", "keyword", "monitor", _mon_keyword(st, output)])
-        resp = (r.stdout or r.stderr or "").strip()
-        if "non-legacy" not in resp:
-            _use_eval = False
-            return "" if resp in ("", "ok") else f"{st['name']}: {resp}"
-        _use_eval = True
-    if _use_eval:
-        r = sh(["hyprctl", "eval", "--", _mon_lua(st, output)])
-    else:
-        r = sh(["hyprctl", "keyword", "monitor", _mon_keyword(st, output)])
-    resp = (r.stdout or r.stderr or "").strip()
-    return "" if resp in ("", "ok") else f"{st['name']}: {resp}"
-
-
-# ── Docking helpers ───────────────────────────────────────────────────────────
-
-def _is_internal(name):
-    return name.startswith(_INTERNAL_PREFIXES)
-
-
-def _dock_fingerprint(states):
-    """Stable id for the attached dock: sorted descriptions
-    (make/model/serial) of the external monitors — port-independent, so
-    the profile matches the exact same physical setup every time."""
-    descs = sorted(s.get("description") or s["name"]
-                   for n, s in states.items() if not _is_internal(n))
-    return "||".join(descs)
-
-
-# Monitor state fields a dock profile snapshots; applied later with a
-# desc: output address so the layout is exact across DP-* renumbering.
-_PROFILE_KEYS = ("name", "description", "width", "height", "refreshRate",
-                 "x", "y", "scale", "transform", "vrr", "disabled",
-                 "mirrorOf", "bitdepth", "cm", "sdrbrightness",
-                 "sdrsaturation")
-
-
-def _profile_state(st):
-    return {k: st[k] for k in _PROFILE_KEYS if k in st}
+# Monitor keyword/eval building, parser detection, dock fingerprints and
+# state snapshots all live in hyprset.monitorctl now (GTK-free, shared
+# with the theme switcher and the `hyprset dock watch` daemon) — imported
+# above under their old local names.
 
 
 # ── Brightness helpers ────────────────────────────────────────────────────────
@@ -1058,12 +958,9 @@ class DockDialog(Adw.Dialog):
                 title=prof.get("name", "Unnamed"),
                 subtitle=f"{len(prof.get('monitors', {}))} monitor(s)"
                          + (" — connected now" if fp == self._fp else ""))
-            del_btn = Gtk.Button(icon_name="user-trash-symbolic",
-                                 valign=Gtk.Align.CENTER)
-            del_btn.add_css_class("flat")
-            del_btn.set_tooltip_text("Delete this dock profile")
-            del_btn.connect("clicked", self._delete, fp, row)
-            row.add_suffix(del_btn)
+            row.add_suffix(ui.trash_button(
+                self._delete, fp, row,
+                tooltip="Delete this dock profile"))
             self._saved_grp.add(row)
         self._saved_grp.set_visible(saved_any)
 
@@ -1137,7 +1034,8 @@ class DisplaysPage(Gtk.Box):
         # ── Top bar ───────────────────────────────────────────────────────────
         bar = ui.action_bar(
             "Drag monitors to reposition. “Apply” commits changes to the "
-            "session; “Persist” also saves them to the active theme.")
+            "session; “Persist” saves them globally — themes never change "
+            "display settings.")
 
         refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
         refresh_btn.set_tooltip_text("Re-read connected monitors")
@@ -1173,7 +1071,6 @@ class DisplaysPage(Gtk.Box):
         bar.append(self._apply_btn)
 
         self._persist_btn = Gtk.Button(label="Persist")
-        self._persist_btn.set_sensitive(False)
         self._persist_btn.connect("clicked", self._persist)
         bar.append(self._persist_btn)
 
@@ -1461,14 +1358,12 @@ class DisplaysPage(Gtk.Box):
         dirty = bool(self._dirty)
         self._apply_btn.set_sensitive(dirty)
         self._revert_btn.set_sensitive(dirty)
-        theme = active_theme()
         self._apply_btn.set_tooltip_text(
             f"Apply {len(self._dirty)} staged change(s) to the running session"
             if dirty else "No staged changes")
-        self._persist_btn.set_sensitive(bool(theme))
         self._persist_btn.set_tooltip_text(
-            f"Apply and save monitor config to the ‘{theme}’ theme"
-            if theme else "No active theme")
+            "Apply and save the monitor layout — global, kept across "
+            "themes and logins")
 
     # ── Apply / Revert / Persist ──────────────────────────────────────────────
 
@@ -1518,15 +1413,12 @@ class DisplaysPage(Gtk.Box):
         self.win.toast("Staged changes reverted")
 
     def _persist(self, _btn):
-        theme = active_theme()
-        if not theme:
-            return
         self._cd_stop()   # persisting implies keeping the applied mode
         if self._dirty:
             self._do_apply()
-        all_kws = {n: _mon_keyword(s) for n, s in self._states.items()}
-        write_monitor_conf(theme, all_kws)
-        self.win.toast(f"Monitor config saved to ‘{theme}’ theme")
+        save_monitors(self._states)
+        ensure_sourced()  # classic parser boots read monitors.conf
+        self.win.toast("Monitor layout saved — applies to every theme")
 
     # ── Revert countdown ──────────────────────────────────────────────────────
     # A wrong mode can leave the screen unreadable, so mode-affecting applies

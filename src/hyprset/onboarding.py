@@ -17,8 +17,9 @@ from . import ui
 from .confs import read_defaults, write_defaults
 from .paths import HOME
 from .pages.applications import APP_CANDIDATES, APP_LABELS
+from .shell import err_text, sh
 from .system import (app_for_command, desktop_app, first_app, list_browsers,
-                     run_async, set_default_app, sh)
+                     run_async, set_default_app)
 
 
 def _strip_desktop(c: str) -> str:
@@ -77,6 +78,23 @@ HANDLER_GROUPS = [
 
 ENV_FILE = os.path.join(HOME, ".config", "environment.d", "hyprset.conf")
 
+# (unit, title, subtitle, safe to `--now`) — the System step offers to
+# enable whichever of these are installed but disabled. sddm is never
+# started immediately: bringing up a display manager would replace the
+# session it's being configured from.
+SERVICES = [
+    ("NetworkManager.service", "Networking",
+     "Wi-Fi and wired connections (NetworkManager)", True),
+    ("bluetooth.service", "Bluetooth",
+     "Pairing and audio devices (BlueZ)", True),
+    ("cups.socket", "Printing",
+     "Printer queues and discovery (CUPS)", True),
+    ("avahi-daemon.service", "Network discovery",
+     "Find network printers and shares (Avahi)", True),
+    ("sddm.service", "Login screen",
+     "Graphical login (SDDM) — takes effect on reboot", False),
+]
+
 
 # ── Apply helpers (worker-thread safe: no GTK) ───────────────────────────────
 
@@ -105,17 +123,42 @@ def apply_handlers(browser_id: str, fm_cmd: str, editor_cmd: str):
                      "application/x-shellscript"])
 
 
+def service_states() -> dict:
+    """unit -> `systemctl is-enabled` state; "" when the unit isn't
+    installed (or systemd is absent)."""
+    states = {}
+    if not shutil.which("systemctl"):
+        return states
+    for unit, *_ in SERVICES:
+        states[unit] = sh(["systemctl", "is-enabled", unit]).stdout.strip()
+    return states
+
+
+def enable_services(now_units: list, later_units: list) -> str:
+    """Enable the units in one pkexec authorization. Returns an empty
+    string on success or a short error message."""
+    parts = []
+    if now_units:
+        parts.append("systemctl enable --now " + " ".join(now_units))
+    if later_units:
+        parts.append("systemctl enable " + " ".join(later_units))
+    r = sh(["pkexec", "sh", "-c", " && ".join(parts)])
+    if r.returncode != 0:
+        return err_text(r, "systemctl failed")
+    return ""
+
+
 def ensure_flatpak() -> str:
     """Install flatpak + GNOME Software and add the Flathub remote. Returns
     an empty string on success or a short error message."""
     r = sh(["pkexec", "pacman", "-S", "--needed", "--noconfirm",
             "flatpak", "gnome-software"])
     if r.returncode != 0:
-        return (r.stderr or r.stdout or "pacman failed").strip()[:180]
+        return err_text(r, "pacman failed")
     r = sh(["flatpak", "remote-add", "--if-not-exists", "flathub",
             "https://flathub.org/repo/flathub.flatpakrepo"])
     if r.returncode != 0:
-        return (r.stderr or "flatpak remote-add failed").strip()[:180]
+        return err_text(r, "flatpak remote-add failed")
     return ""
 
 
@@ -131,7 +174,7 @@ class OnboardingWindow(Adw.Window):
         self.win = win
         self._done = False
         self._idx = 0
-        self._last_input = 3
+        self._last_input = 4
 
         self.stack = Gtk.Stack(hexpand=True, vexpand=True,
                                transition_type=Gtk.StackTransitionType.
@@ -139,7 +182,8 @@ class OnboardingWindow(Adw.Window):
         self.stack.add_named(self._welcome_page(), "step0")
         self.stack.add_named(self._apps_page(), "step1")
         self.stack.add_named(self._env_page(), "step2")
-        self.stack.add_named(self._flatpak_page(), "step3")
+        self.stack.add_named(self._services_page(), "step3")
+        self.stack.add_named(self._flatpak_page(), "step4")
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         column.append(self.stack)
@@ -164,8 +208,8 @@ class OnboardingWindow(Adw.Window):
             title="Welcome to Hyprset",
             description="Let's get your desktop working out of the box: "
                         "pick your default apps, set up the Wayland "
-                        "environment, and enable Flatpak. You can change "
-                        "any of this later.")
+                        "environment, turn on system services, and enable "
+                        "Flatpak. You can change any of this later.")
         return page
 
     def _apps_page(self):
@@ -220,6 +264,43 @@ class OnboardingWindow(Adw.Window):
         handlers.add(self.handlers_switch)
         page.add(handlers)
         return page
+
+    def _services_page(self):
+        """System doctor: offer to enable the background services a
+        complete desktop needs, one pkexec authorization for all."""
+        page = Adw.PreferencesPage()
+        self.services_group = Adw.PreferencesGroup(
+            title="System services",
+            description="Background services a complete desktop needs "
+                        "(asks for your password once)")
+        page.add(self.services_group)
+        self._svc_placeholder = Adw.ActionRow(
+            title="Checking service status…")
+        self.services_group.add(self._svc_placeholder)
+        self.svc_rows = []
+        run_async(service_states, self._fill_services)
+        return page
+
+    def _fill_services(self, states):
+        self.services_group.remove(self._svc_placeholder)
+        if not states:
+            self.services_group.add(Adw.ActionRow(
+                title="Could not check services",
+                subtitle="systemctl is not available on this system"))
+            return
+        for unit, title, subtitle, now in SERVICES:
+            state = states.get(unit, "")
+            if not state:  # unit not installed on this box
+                continue
+            if state != "disabled":
+                row = Adw.ActionRow(title=title, subtitle=subtitle)
+                row.add_suffix(Gtk.Image.new_from_icon_name(
+                    "emblem-ok-symbolic"))
+                self.services_group.add(row)
+                continue
+            row = Adw.SwitchRow(title=title, subtitle=subtitle, active=True)
+            self.services_group.add(row)
+            self.svc_rows.append((row, unit, now))
 
     def _flatpak_page(self):
         page = Adw.PreferencesPage()
@@ -318,6 +399,10 @@ class OnboardingWindow(Adw.Window):
                 env_pairs.update(pairs)
         handlers = self.handlers_switch.get_active()
         flatpak = self.flatpak_switch.get_active()
+        svc_now = [unit for row, unit, now in self.svc_rows
+                   if row.get_active() and now]
+        svc_later = [unit for row, unit, now in self.svc_rows
+                     if row.get_active() and not now]
 
         self.back_btn.set_sensitive(False)
         self.next_btn.set_sensitive(False)
@@ -337,6 +422,15 @@ class OnboardingWindow(Adw.Window):
             if handlers:
                 apply_handlers(browser_id, fm_cmd, editor_cmd)
                 lines.append((True, "Default file handlers set"))
+            if svc_now or svc_later:
+                err = enable_services(svc_now, svc_later)
+                count = len(svc_now) + len(svc_later)
+                if err:
+                    lines.append((False, f"Enabling services failed: {err}"))
+                else:
+                    lines.append((True, f"{count} system service"
+                                        f"{'s' if count != 1 else ''} "
+                                        "enabled"))
             if flatpak:
                 err = ensure_flatpak()
                 if err:

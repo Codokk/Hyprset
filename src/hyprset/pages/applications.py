@@ -19,7 +19,8 @@ from gi.repository import Adw, Gio, Gtk
 from .. import ui
 from ..confs import (read_defaults, read_extensions, write_defaults,
                      write_extensions)
-from ..system import app_for_command, list_browsers, set_default_app, sh
+from ..shell import sh
+from ..system import app_for_command, list_browsers, set_default_app
 
 APP_CANDIDATES = {
     "terminal":    ["kitty", "alacritty", "foot", "wezterm", "ghostty",
@@ -203,12 +204,9 @@ class ApplicationsPage(Gtk.Box):
             row = self._mime_combo(f".{ext}", [ctype])
             row.set_subtitle(_describe(ctype))
         if custom:
-            rm = Gtk.Button(icon_name="user-trash-symbolic",
-                            valign=Gtk.Align.CENTER)
-            rm.add_css_class("flat")
-            rm.set_tooltip_text("Remove this extension from the list")
-            rm.connect("clicked", lambda _b, e=ext: self._remove_ext(e))
-            row.add_suffix(rm)
+            row.add_suffix(ui.trash_button(
+                lambda _b, e=ext: self._remove_ext(e),
+                tooltip="Remove this extension from the list"))
         self._ext_group.add(row)
         self._ext_rows[ext] = row
 

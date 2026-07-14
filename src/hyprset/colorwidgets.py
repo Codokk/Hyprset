@@ -11,10 +11,12 @@ import re
 import shutil
 
 import cairo
-from gi.repository import Adw, Gdk, Gtk
+from gi.repository import Adw, Gtk
 
+from . import ui
 from .colorutil import hex8_from_rgba, rgba_from_argb
-from .system import Raw, gradient_lua, pick_color_async
+from .shell import Raw
+from .system import gradient_lua, pick_color_async
 
 
 def parse_gradient(s: str) -> tuple:
@@ -128,12 +130,9 @@ class GradientRow(Adw.ExpanderRow):
         row.add_suffix(color_button(
             rgba, lambda c, i=i: self._stop_edited(i, c)))
         if len(self._colors) > 1:
-            rm = Gtk.Button(icon_name="user-trash-symbolic",
-                            valign=Gtk.Align.CENTER)
-            rm.add_css_class("flat")
-            rm.set_tooltip_text("Remove this color stop")
-            rm.connect("clicked", lambda _b, i=i: self._remove_stop(i))
-            row.add_suffix(rm)
+            row.add_suffix(ui.trash_button(
+                lambda _b, i=i: self._remove_stop(i),
+                tooltip="Remove this color stop"))
         return row
 
     # ── edits ────────────────────────────────────────────────────────────────

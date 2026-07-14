@@ -1,0 +1,81 @@
+/* Hyprset default theme waybar */
+
+* {
+  font-family: "Symbols Nerd Font", "Font Awesome 6 Free", "Noto Sans",
+               sans-serif;
+  font-size: 13px;
+  min-height: 0;
+}
+
+window#waybar {
+  background: rgba(26, 27, 38, 0.92);
+  color: #c0caf5;
+  border-radius: 12px;
+  border: 1px solid rgba(122, 162, 247, 0.25);
+}
+
+#workspaces {
+  margin: 3px 6px;
+}
+
+#workspaces button {
+  padding: 0 8px;
+  margin: 0 2px;
+  border-radius: 8px;
+  color: #9aa5ce;
+  background: transparent;
+  transition: background 0.2s ease;
+}
+
+#workspaces button.active {
+  color: #1a1b26;
+  background: #7aa2f7;
+}
+
+#workspaces button.urgent {
+  color: #1a1b26;
+  background: #f7768e;
+}
+
+#workspaces button:hover {
+  background: rgba(122, 162, 247, 0.25);
+  color: #c0caf5;
+}
+
+window#waybar #window {
+  color: #9aa5ce;
+}
+
+#tray,
+#network,
+#power-profiles-daemon,
+#backlight,
+#pulseaudio,
+#battery,
+#clock {
+  padding: 0 10px;
+  margin: 3px 2px;
+  border-radius: 8px;
+  background: rgba(36, 40, 59, 0.75);
+}
+
+#clock {
+  color: #7aa2f7;
+  margin-right: 6px;
+}
+
+#battery.warning {
+  color: #e0af68;
+}
+
+#battery.critical {
+  color: #f7768e;
+}
+
+#pulseaudio.muted {
+  color: #565f89;
+}
+
+#tray {
+  margin-left: 6px;
+}

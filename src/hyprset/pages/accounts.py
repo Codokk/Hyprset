@@ -15,7 +15,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from .. import ui
 from ..confs import read_defaults
 from ..paths import IMAGE_EXT
-from ..system import sh
+from ..shell import sh
 
 ADMIN_GROUPS = ("wheel", "sudo")
 USERNAME_RE = r"^[a-z_][a-z0-9_-]{0,31}$"
@@ -147,7 +147,7 @@ class AccountsPage(Adw.PreferencesPage):
             add_btn.connect("clicked", self._create_dialog)
             self._acc_group.set_header_suffix(add_btn)
 
-        self._user_rows = []
+        self._user_rows = ui.RowSet(self._acc_group)
         self._reload_users()
 
         # ── Your account ──────────────────────────────────────────────────────
@@ -176,11 +176,8 @@ class AccountsPage(Adw.PreferencesPage):
         passwd_row = Adw.ActionRow(
             title="Password",
             subtitle="Change your login password")
-        btn = Gtk.Button(label="Change…", valign=Gtk.Align.CENTER)
-        btn.add_css_class("pill")
-        btn.connect("clicked", self._change_password)
-        passwd_row.add_suffix(btn)
-        passwd_row.set_activatable_widget(btn)
+        ui.suffix_button(passwd_row, "Change…", self._change_password,
+                         style="pill")
         sec.add(passwd_row)
 
         if self._accounts:
@@ -198,16 +195,12 @@ class AccountsPage(Adw.PreferencesPage):
     # ── Account list ──────────────────────────────────────────────────────────
 
     def _reload_users(self):
-        for row in self._user_rows:
-            self._acc_group.remove(row)
-        self._user_rows = []
+        self._user_rows.clear()
         users = _list_users(self._mgr)
         users.sort(key=lambda u: (u["name"] != self._username,
                                   u["name"] or ""))
         for u in users:
-            row = self._user_row(u)
-            self._acc_group.add(row)
-            self._user_rows.append(row)
+            self._user_rows.add(self._user_row(u))
 
     def _user_row(self, u) -> Adw.ActionRow:
         row = Adw.ActionRow(

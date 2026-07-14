@@ -8,7 +8,7 @@ import shutil
 
 from gi.repository import Adw, Gtk
 
-from ..system import sh
+from ..shell import fmt_size, sh
 
 
 # ── Probes ───────────────────────────────────────────────────────────────────
@@ -52,7 +52,7 @@ def _memory() -> str:
     try:
         for line in open("/proc/meminfo"):
             if line.startswith("MemTotal:"):
-                return f"{int(line.split()[1]) / 1048576:.1f} GiB"
+                return fmt_size(int(line.split()[1]) * 1024)
     except (OSError, ValueError, IndexError):
         pass
     return ""
@@ -63,7 +63,7 @@ def _disk() -> str:
         u = shutil.disk_usage("/")
     except OSError:
         return ""
-    return f"{u.free / 1024**3:.0f} GiB free of {u.total / 1024**3:.0f} GiB"
+    return f"{fmt_size(u.free)} free of {fmt_size(u.total)}"
 
 
 def _os_name() -> str:

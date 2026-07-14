@@ -21,6 +21,7 @@ from ..colorutil import hex8_from_rgba, rgba_from_hex8
 from ..colorwidgets import color_button
 from ..confs import active_theme, read_conf
 from ..paths import HOME, IMAGE_EXT
+from ..shell import backup_once
 
 HYPRLOCK_CONF = os.path.join(HOME, ".config", "hypr", "hyprlock.conf")
 
@@ -579,12 +580,12 @@ class LockscreenPage(Gtk.Box):
         g = Adw.PreferencesGroup(
             title="Background",
             description="What is drawn behind the lock screen")
-        combo = Adw.ComboRow(title="Source")
-        combo.set_model(Gtk.StringList.new(
-            ["Blurred screenshot", "Image file", "Solid color"]))
-        combo.set_selected(["screenshot", "image", "color"]
-                           .index(self.m["bg_mode"]))
-        combo.connect("notify::selected", self._bg_mode_changed)
+        combo, _ = ui.combo_row(
+            "Source", ["screenshot", "image", "color"], self.m["bg_mode"],
+            display={"screenshot": "Blurred screenshot",
+                     "image": "Image file",
+                     "color": "Solid color"}.get,
+            on_select=self._bg_mode_selected)
         g.add(combo)
 
         self._bg_path_row = self._entry("bg_path", "Image path")
@@ -602,9 +603,8 @@ class LockscreenPage(Gtk.Box):
         self._update_bg_rows()
         return g
 
-    def _bg_mode_changed(self, combo, _p):
-        self._set("bg_mode", ["screenshot", "image", "color"]
-                  [combo.get_selected()])
+    def _bg_mode_selected(self, mode):
+        self._set("bg_mode", mode)
         self._update_bg_rows()
 
     def _update_bg_rows(self):
@@ -619,12 +619,10 @@ class LockscreenPage(Gtk.Box):
             title="Password field",
             description="The box you type your password into")
         g.add(self._entry("if_size", "Size (width, height)"))
-        valign = Adw.ComboRow(title="Vertical position")
-        valign.set_model(Gtk.StringList.new(["Top", "Center", "Bottom"]))
-        valign.set_selected(_VALIGN.index(self.m["if_valign"]))
-        valign.connect("notify::selected",
-                       lambda r, _p: self._set("if_valign",
-                                               _VALIGN[r.get_selected()]))
+        valign, _ = ui.combo_row(
+            "Vertical position", _VALIGN, self.m["if_valign"],
+            display=str.capitalize,
+            on_select=lambda v: self._set("if_valign", v))
         g.add(valign)
         g.add(self._spin("outline_thickness", "Outline thickness", "",
                         0, 20, 1))
@@ -695,6 +693,7 @@ class LockscreenPage(Gtk.Box):
 
     def _apply(self, _btn):
         os.makedirs(os.path.dirname(HYPRLOCK_CONF), exist_ok=True)
+        backup_once(HYPRLOCK_CONF)
         with open(HYPRLOCK_CONF, "w") as f:
             f.write(render_hyprlock(self.m))
         self._dirty = False

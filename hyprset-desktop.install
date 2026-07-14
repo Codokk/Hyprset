@@ -1,0 +1,21 @@
+# Enable (not start) the services the desktop needs — starting a display
+# manager or swapping the network daemon under a live session is the
+# user's call; everything comes up on the next boot. `systemctl preset`
+# honors /usr/lib/systemd/system-preset/80-hyprset.preset from this
+# package, so admins can mask/override it the standard way.
+
+_units="sddm.service NetworkManager.service bluetooth.service cups.socket avahi-daemon.service"
+
+post_install() {
+    systemctl --no-reload preset $_units 2>/dev/null || true
+
+    echo ":: Hyprset desktop installed."
+    echo ":: Enabled for next boot: $_units"
+    echo ":: Reboot to land on the SDDM login screen, pick the Hyprland"
+    echo "   session, and Hyprset's first-run wizard will finish setup."
+}
+
+post_upgrade() {
+    # New units added to the preset over time get enabled on upgrade too.
+    systemctl --no-reload preset $_units 2>/dev/null || true
+}

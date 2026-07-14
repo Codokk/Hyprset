@@ -1,0 +1,77 @@
+/* Hyprset default theme swaync */
+
+.notification-row {
+  outline: none;
+}
+
+.notification {
+  background: rgba(26, 27, 38, 0.95);
+  border: 1px solid rgba(122, 162, 247, 0.3);
+  border-radius: 12px;
+  margin: 6px 10px;
+  padding: 0;
+}
+
+.notification-content {
+  padding: 8px;
+}
+
+.summary,
+.time,
+.body {
+  color: #c0caf5;
+}
+
+.time {
+  color: #9aa5ce;
+}
+
+.close-button {
+  background: #24283b;
+  color: #c0caf5;
+  border-radius: 8px;
+}
+
+.close-button:hover {
+  background: #f7768e;
+  color: #1a1b26;
+}
+
+.control-center {
+  background: rgba(26, 27, 38, 0.95);
+  border: 1px solid rgba(122, 162, 247, 0.3);
+  border-radius: 12px;
+}
+
+.control-center .notification {
+  background: #24283b;
+  border: none;
+}
+
+.widget-title {
+  color: #c0caf5;
+}
+
+.widget-title button {
+  background: #24283b;
+  color: #c0caf5;
+  border-radius: 8px;
+}
+
+.widget-title button:hover {
+  background: #7aa2f7;
+  color: #1a1b26;
+}
+
+.widget-dnd {
+  color: #c0caf5;
+}
+
+.widget-dnd switch {
+  background: #24283b;
+  border-radius: 8px;
+}
+
+.widget-dnd switch:checked {
+  background: #7aa2f7;
+}

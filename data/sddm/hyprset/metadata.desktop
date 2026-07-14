@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Hyprset
+Description=Unified Hyprset greeter — colors and wallpaper follow the active desktop theme
+Author=Hyprset
+Type=sddm-theme
+Version=1.0
+Screenshot=screenshot.png
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-API=2.0
+QtVersion=6

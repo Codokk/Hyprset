@@ -343,8 +343,9 @@ class ThemesPage(Gtk.Box):
             return
         dialog = Adw.AlertDialog(
             heading=f"Delete {theme.capitalize()}?",
-            body="The theme directory, its wallpapers and settings are "
-                 "removed permanently. Export it first to keep a backup.")
+            body="The theme directory and its settings are removed "
+                 "permanently (wallpapers in ~/Pictures/Wallpapers are "
+                 "kept). Export it first to keep a backup.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("delete", "Delete")
         dialog.set_response_appearance("delete",

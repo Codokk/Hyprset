@@ -94,6 +94,21 @@ window.mon-indicator-win {
 .wp-card.wp-pending {
     border-color: @warning_color;
 }
+.wp-star {
+    padding: 3px;
+    margin: 8px;
+    border-radius: 999px;
+    background: alpha(black, 0.45);
+    color: alpha(white, 0.75);
+    -gtk-icon-size: 14px;
+}
+.wp-star:hover {
+    color: white;
+    background: alpha(black, 0.65);
+}
+.wp-star.wp-star-on {
+    color: @yellow_3;
+}
 .avatar-btn {
     padding: 0;
     border-radius: 999px;

@@ -1,82 +1,144 @@
 """Main Window"""
 
+import os
+
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from . import ipc, style, ui
 from .confs import active_theme
-from .paths import ACTIVE_FILE
+from .paths import ACTIVE_FILE, DEFAULTS_FILE
+from .system import run_async
 from .pages.about import AboutPage
+from .pages.accessibility import AccessibilityPage
 from .pages.animations import AnimationsPage
 from .pages.appearance import AppearancePage
 from .pages.applications import ApplicationsPage
 from .pages.accounts import AccountsPage
+from .pages.autostart import AutostartPage
+from .pages.datetime import DateTimePage
 from .pages.displays import DisplaysPage
-from .pages.input import InputPage
+from .pages.devices import DevicesPage
+from .pages.environment import EnvironmentPage
+from .pages.keybinds import KeybindsPage
 from .pages.layouts import LayoutsPage
 from .pages.lockscreen import LockscreenPage
+from .pages.loginscreen import LoginScreenPage
+from .pages.loginscreen import sync_now as login_sync_now
+from .pages.loginscreen import sync_stale as login_sync_stale
 from .pages.networking import NetworkingPage
+from .pages.notifications import NotificationsPage
+from .pages.plugins import PluginsPage
 from .pages.power import PowerPage
+from .pages.firewall import FirewallPage
+from .pages.storage import StoragePage
 from .pages.sound import SoundPage
 from .pages.sysinfo import SystemInfoPage
 from .pages.themes import ThemesPage
+from .pages.updates import UpdatesPage
 from .pages.wallpaper import WallpaperPage
-from .pages.wip import WIPPage
+from .pages.windowrules import WindowRulesPage
+from .pages.workspacerules import WorkspaceRulesPage
 
 SECTIONS = [
     ("", [ # Empty section for the first group
         ("about",        "About",        "help-about-symbolic",
-         "Version & project info"),
+         "Version & project info",
+         AboutPage),
     ]),
     ("Look & Feel", [
         ("themes",       "Themes",       "applications-graphics-symbolic",
-         "Choose your reality"),
+         "Choose your reality",
+         ThemesPage),
         ("wallpaper",    "Wallpaper",
          "preferences-desktop-wallpaper-symbolic",
-         "Per-theme backdrops"),
+         "Per-theme backdrops",
+         WallpaperPage),
         ("appearance",   "Appearance",   "weather-clear-night-symbolic",
-         "Color scheme & compositor"),
+         "Color scheme, cursor & compositor",
+         AppearancePage),
         ("animations",   "Animations",   "emblem-synchronizing-symbolic",
-         "Motion & easing curves"),
+         "Motion & easing curves",
+         AnimationsPage),
         ("lockscreen",   "Lock Screen",  "system-lock-screen-symbolic",
-         "hyprlock appearance & behavior"),
+         "hyprlock appearance & behavior",
+         LockscreenPage),
+        ("notifications", "Notifications",
+         "preferences-system-notifications-symbolic",
+         "Banners, do-not-disturb & styling",
+         NotificationsPage),
     ]),
     ("Hardware", [
         ("displays",     "Displays",     "preferences-desktop-display-symbolic",
-         "Monitor arrangement & output settings"),
+         "Monitor arrangement & output settings",
+         DisplaysPage),
         ("sound",        "Sound",        "audio-speakers-symbolic",
-         "Audio output, input & devices"),
-        ("input",        "Input",        "input-keyboard-symbolic",
-         "Keyboard, mouse & touchpad"),
+         "Audio output, input & devices",
+         SoundPage),
+        ("devices",      "Devices & Printers",      "input-keyboard-symbolic",
+         "Keyboard, mouse, touchpad & printers",
+         DevicesPage),
         ("networking",   "Networking",   "network-wireless-symbolic",
-         "Wi-Fi, Bluetooth & connections"),
+         "Wi-Fi, Bluetooth & connections",
+         NetworkingPage),
         ("power",        "Power & Idle", "battery-symbolic",
-         "Idle timeouts, power profiles & battery"),
+         "Idle timeouts, power profiles & battery",
+         PowerPage),
+        ("storage",      "Storage",      "drive-harddisk-symbolic",
+         "Drives, snapshots & disk space",
+         StoragePage),
     ]),
     ("Compositor", [
         ("layouts",      "Layouts",      "view-dual-symbolic",
-         "Dwindle, master & scrolling"),
+         "Dwindle, master & scrolling",
+         LayoutsPage),
         ("keybinds",     "Keybinds",
          "preferences-desktop-keyboard-shortcuts-symbolic",
-         "Keyboard shortcuts & dispatchers"),
+         "Keyboard shortcuts & dispatchers",
+         KeybindsPage),
         ("windowrules",  "Window Rules",
          "preferences-system-windows-symbolic",
-         "Per-window behavior"),
+         "Per-window behavior",
+         WindowRulesPage),
         ("workspacerules", "Workspace Rules", "view-grid-symbolic",
-         "Persistent workspaces & monitor binding"),
+         "Persistent workspaces & monitor binding",
+         WorkspaceRulesPage),
         ("environment",  "Environment",  "utilities-terminal-symbolic",
-         "Environment variables & XWayland"),
+         "Session environment variables",
+         EnvironmentPage),
         ("plugins",      "Plugins",      "application-x-addon-symbolic",
-         "hyprpm plugin management"),
+         "hyprpm plugin management",
+         PluginsPage),
     ]),
     ("System", [
         ("applications", "Default Apps", "application-x-executable-symbolic",
-         "Everyday apps & file types"),
+         "Everyday apps & file types",
+         ApplicationsPage),
         ("autostart",    "Autostart",    "media-playback-start-symbolic",
-         "Programs launched at login"),
+         "Programs launched at login",
+         AutostartPage),
         ("accounts",     "Accounts",     "system-users-symbolic",
-         "User profile & security"),
+         "User profile & security",
+         AccountsPage),
+        ("loginscreen",  "Login Screen", "dialog-password-symbolic",
+         "SDDM greeter, autologin & theme sync",
+         LoginScreenPage),
+        ("datetime",     "Date & Time",  "preferences-system-time-symbolic",
+         "Clock, time zone & language",
+         DateTimePage),
+        ("updates",      "Software Updates",
+         "software-update-available-symbolic",
+         "System, AUR & Flatpak updates",
+         UpdatesPage),
+        ("firewall",     "Firewall",     "security-high-symbolic",
+         "UFW rules & protection",
+         FirewallPage),
+        ("accessibility", "Accessibility",
+         "preferences-desktop-accessibility-symbolic",
+         "Text size, contrast & motion",
+         AccessibilityPage),
         ("sysinfo",      "System Info",  "computer-symbolic",
-         "Hardware & software details"),
+         "Hardware & software details",
+         SystemInfoPage),
     ]),
 ]
 PAGES = [entry for _title, entries in SECTIONS for entry in entries]
@@ -90,7 +152,7 @@ class HyprsetWindow(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay()
         self.split = Adw.OverlaySplitView()
 
-        # ── Sidebar ──
+        # Sidebar
         side_toolbar = Adw.ToolbarView()
         side_header = Adw.HeaderBar()
         # Subtitle shows the active theme, kept fresh by refresh_active_label()
@@ -110,7 +172,7 @@ class HyprsetWindow(Adw.ApplicationWindow):
         self.nav = Gtk.ListBox()
         self.nav.add_css_class("navigation-sidebar")
         for section, entries in SECTIONS:
-            for key, label, icon, sub in entries:
+            for key, label, icon, sub, _cls in entries:
                 row = Gtk.ListBoxRow()
                 row.page_key = key
                 row.section = section
@@ -153,45 +215,22 @@ class HyprsetWindow(Adw.ApplicationWindow):
 
         self.stack = Gtk.Stack(
             transition_type=Gtk.StackTransitionType.CROSSFADE)
-        # Pages are built lazily on first visit: most of them shell out
-        # (hyprctl, nmcli, pw-dump, ...) in their constructors, and building
-        # all of them up front made launch take seconds.
+
+        # NOTE: Pages are built lazily
         self.pages = {}
-        self._page_classes = {
-            "appearance": AppearancePage,
-            "animations": AnimationsPage,
-            "layouts": LayoutsPage,
-            "lockscreen": LockscreenPage,
-            "power": PowerPage,
-            "themes": ThemesPage,
-            "wallpaper": WallpaperPage,
-            "applications": ApplicationsPage,
-            "displays": DisplaysPage,
-            "sound": SoundPage,
-            "input": InputPage,
-            "networking": NetworkingPage,
-            "accounts": AccountsPage,
-            "sysinfo": SystemInfoPage,
-            "about": AboutPage,
-        }
         content.set_content(self.stack)
 
         self.toasts.set_child(content)
         self.split.set_content(self.toasts)
         self.set_content(self.split)
 
-        # Below ~720sp the sidebar becomes a hidden overlay instead of
-        # forcing 200px next to the content, so the window can shrink.
+        # Breakpoint sizing
         bp = Adw.Breakpoint.new(
             Adw.BreakpointCondition.parse("max-width: 720sp"))
         bp.add_setter(self.split, "collapsed", True)
         bp.add_setter(self.split, "show-sidebar", False)
         self.add_breakpoint(bp)
 
-        # Collapsing the split unmaps the sidebar list; GTK's ListBox
-        # advances its selection off the unmapped row, which fires a bogus
-        # row-selected for the *next* page. Guard navigation across the
-        # transition and snap the selection back to the intended page.
         self._current_key = None
         self._nav_guard = False
         self.split.connect("notify::collapsed", self._on_collapse_changed)
@@ -205,10 +244,6 @@ class HyprsetWindow(Adw.ApplicationWindow):
             Gtk.CallbackAction.new(self._focus_search)))
         self.add_controller(shortcuts)
 
-        # Theme switches from outside the app (keybind, terminal) only show
-        # up as a rewrite of the .active-theme file, so watch it — debounced,
-        # since one write produces a burst of CHANGED events. Kept on self
-        # so the monitor isn't garbage-collected.
         self._known_theme = active_theme()
         self._switch_debounce = ui.Debouncer(200, self._external_switch_check)
         self._active_monitor = Gio.File.new_for_path(ACTIVE_FILE).monitor_file(
@@ -235,7 +270,6 @@ class HyprsetWindow(Adw.ApplicationWindow):
         self.nav.invalidate_headers()
 
     def _search_activate(self, _entry):
-        """Enter jumps to the first matching page."""
         i = 0
         while (row := self.nav.get_row_at_index(i)) is not None:
             if self._nav_filter(row):
@@ -250,8 +284,6 @@ class HyprsetWindow(Adw.ApplicationWindow):
         return True
 
     def _nav_header(self, row, before):
-        """Section caption above the first row of each SECTIONS group;
-        none while a search is filtering the list."""
         if self._query or (before and before.section == row.section):
             row.set_header(None)
             return
@@ -266,12 +298,8 @@ class HyprsetWindow(Adw.ApplicationWindow):
         """Build the page on first visit and add it to the stack."""
         page = self.pages.get(key)
         if page is None:
-            cls = self._page_classes.get(key)
-            if cls is not None:
-                page = cls(self)
-            else:
-                label = next(lbl for k, lbl, _i, _s in PAGES if k == key)
-                page = WIPPage(self, label)
+            cls = next(c for k, _l, _i, _s, c in PAGES if k == key)
+            page = cls(self)
             self.pages[key] = page
             self.stack.add_named(page, key)
         return page
@@ -280,7 +308,7 @@ class HyprsetWindow(Adw.ApplicationWindow):
         if not row or self._nav_guard or row.page_key == self._current_key:
             return
         self._current_key = row.page_key
-        for key, label, _icon, sub in PAGES:
+        for key, label, _icon, sub, _cls in PAGES:
             if key == row.page_key:
                 self.ensure_page(key)
                 self.stack.set_visible_child_name(key)
@@ -291,8 +319,6 @@ class HyprsetWindow(Adw.ApplicationWindow):
             self.split.set_show_sidebar(False)
 
     def _on_collapse_changed(self, *_args):
-        """Hold navigation while the sidebar list unmaps/remaps, then
-        restore the selection to the page the user was actually on."""
         self._nav_guard = True
         GLib.idle_add(self._restore_selection)
 
@@ -306,41 +332,76 @@ class HyprsetWindow(Adw.ApplicationWindow):
         self._nav_guard = False
         return GLib.SOURCE_REMOVE
 
+    def show_page(self, key):
+        i = 0
+        while (row := self.nav.get_row_at_index(i)) is not None:
+            if row.page_key == key:
+                self.nav.select_row(row)
+                return
+            i += 1
+
     def refresh_active_label(self):
         self.side_title.set_subtitle(active_theme())
 
     def theme_switched(self, theme):
-        """A theme switch re-applies saved config; session previews are
-        gone. Pages that were never opened have nothing to reset."""
         self._known_theme = theme
         self.side_title.set_subtitle(theme)
         style.refresh(theme)
         wallpaper = self.pages.get("wallpaper")
         if wallpaper is not None:
             wallpaper.drop_pending(theme)
-        for key in ("displays", "input", "appearance", "animations",
-                    "layouts"):
-            page = self.pages.get(key)
-            if page is not None:
+        for page in self.pages.values():
+            if hasattr(page, "theme_switched"):
                 page.theme_switched()
+
+        # Login-screen Sync Fix for Root
+        if login_sync_stale():
+            toast = Adw.Toast(
+                title="Login screen is still styled for the previous theme")
+            toast.set_button_label("Sync")
+            toast.connect("button-clicked", self._sync_login_screen)
+            self.toasts.add_toast(toast)
+
+    def _sync_login_screen(self, _toast):
+        run_async(login_sync_now,
+                  lambda err: self.toast(
+                      f"Login screen: {err}" if err
+                      else "Login screen synced"))
 
     def toast(self, text):
         self.toasts.add_toast(Adw.Toast(title=text))
 
 
 class App(Adw.Application):
-    def __init__(self):
+    def __init__(self, initial_page=None):
         super().__init__(application_id="dev.hyprset.Hyprset")
         self._ipc = None
+        self._initial_page = initial_page
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         Gtk.Window.set_default_icon_name("dev.hyprset.Hyprset")
         style.install(Gdk.Display.get_default())
-        # hyprctl-style socket for `hyprset theme ...`; switches done here
-        # reach the UI through the window's .active-theme file monitor.
-        self._ipc = ipc.Server()
+        # IPC
+        self._ipc = ipc.Server(handler=self._ipc_command)
         self._ipc.start()
+
+    def _ipc_command(self, parts):
+        """IPC thread → GTK loop for the GUI-only verbs; everything else
+        is the same dispatch() the CLI runs locally."""
+        if parts[0] == "page" and len(parts) == 2:
+            key = parts[1]
+            if not any(k == key for k, *_rest in PAGES):
+                return f"error: unknown page: {key}"
+
+            def go():
+                self.activate()
+                self.get_active_window().show_page(key)
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(go)
+            return "ok"
+        return ipc.dispatch(parts)
 
     def do_shutdown(self):
         if self._ipc is not None:
@@ -349,10 +410,27 @@ class App(Adw.Application):
 
     def do_activate(self):
         win = self.get_active_window()
+        first_visit = not win
         if not win:
             win = HyprsetWindow(self)
         win.present()
 
+        if self._initial_page is not None:
+            win.show_page(self._initial_page)
+            self._initial_page = None
 
-def main():
-    App().run()
+        # Onboarding Detection
+        if first_visit and not os.path.exists(DEFAULTS_FILE):
+            from .onboarding import OnboardingWindow
+
+            def show_wizard():
+                OnboardingWindow(win).present()
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(show_wizard)
+
+
+def main(page=None):
+    GLib.set_prgname("hyprset")
+    GLib.set_application_name("Hyprset")
+    App(initial_page=page).run()

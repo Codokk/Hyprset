@@ -7,6 +7,7 @@ build/
 
 # makepkg output (always build with BUILDDIR outside the tree)
 /pkg/
+/out/
 *.pkg.tar.*
 
 # Claude Code local state
@@ -15,3 +16,7 @@ build/
 # Editor/misc
 *.swp
 .DS_Store
+
+# ISOs
+/iso/
+*.iso

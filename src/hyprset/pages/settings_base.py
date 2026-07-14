@@ -11,7 +11,8 @@ from gi.repository import Adw, GLib, Gtk
 from .. import ui
 from ..colorwidgets import ColorRow, GradientRow
 from ..confs import active_theme, write_hypr_settings
-from ..system import apply_option_live, get_options, lua_value, sh
+from ..shell import lua_value, sh
+from ..system import apply_option_live, get_options
 
 _RELOAD_SETTLE_MS = 900   # hyprctl reload → options readable again
 _SWITCH_SETTLE_MS = 1800  # theme switch (reload + scripts) → settled

@@ -16,7 +16,8 @@ from gi.repository import Adw, GLib, Gtk
 
 from .. import ui
 from ..paths import HOME
-from ..system import run_async, sh
+from ..shell import backup_once, sh
+from ..system import run_async
 
 HYPRIDLE_CONF = os.path.join(HOME, ".config", "hypr", "hypridle.conf")
 LOCK_CMD = "pidof hyprlock || hyprlock"
@@ -233,14 +234,10 @@ class PowerPage(Gtk.Box):
         if not profiles:
             return None
         g = Adw.PreferencesGroup(title="Power profile")
-        row = Adw.ComboRow(title="Profile",
-                           subtitle="Applied immediately (power-profiles-daemon)")
-        row.set_model(Gtk.StringList.new([p.capitalize() for p in profiles]))
-        if active in profiles:
-            row.set_selected(profiles.index(active))
-        row.connect("notify::selected",
-                    lambda r, _p: sh(["powerprofilesctl", "set",
-                                      profiles[r.get_selected()]]))
+        row, _ = ui.combo_row(
+            "Profile", profiles, active, display=str.capitalize,
+            subtitle="Applied immediately (power-profiles-daemon)",
+            on_select=lambda p: sh(["powerprofilesctl", "set", p]))
         g.add(row)
         return g
 
@@ -331,21 +328,19 @@ class PowerPage(Gtk.Box):
             rows += [("HandleLidSwitch", "Lid closed", "On battery"),
                      ("HandleLidSwitchExternalPower", "Lid closed on AC",
                       "Plugged in or docked")]
-        values = [v for _label, v in LOGIND_ACTIONS]
+        labels = {v: label for label, v in LOGIND_ACTIONS}
         for key, title, sub in rows:
-            row = Adw.ComboRow(title=title, subtitle=sub)
-            row.set_model(Gtk.StringList.new(
-                [label for label, _v in LOGIND_ACTIONS]))
             cur = self._logind.get(key)
-            row.set_selected(values.index(cur) if cur in values else 0)
-            row.connect("notify::selected",
-                        lambda r, _p, k=key: self._logind_changed(k, r))
+            row, _ = ui.combo_row(
+                title, list(labels), cur if cur in labels else None,
+                subtitle=sub, display=labels.get,
+                on_select=lambda v, k=key: self._logind_selected(k, v))
             self._logind_rows[key] = row
             g.add(row)
         return g
 
-    def _logind_changed(self, key, row):
-        self._logind[key] = LOGIND_ACTIONS[row.get_selected()][1]
+    def _logind_selected(self, key, value):
+        self._logind[key] = value
         self._logind_btn.set_sensitive(True)
 
     def _apply_logind(self, _btn):
@@ -395,6 +390,7 @@ class PowerPage(Gtk.Box):
 
     def _apply(self, _btn):
         os.makedirs(os.path.dirname(HYPRIDLE_CONF), exist_ok=True)
+        backup_once(HYPRIDLE_CONF)
         with open(HYPRIDLE_CONF, "w") as f:
             f.write(render_hypridle(self.m))
         sh(["systemctl", "--user", "try-restart", "hypridle"])

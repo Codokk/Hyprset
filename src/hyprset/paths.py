@@ -57,13 +57,29 @@ DEFAULTS_FILE = _path("defaults", os.path.join(DATA_DIR, "defaults.conf"))
 DOCKS_FILE = _path("docks", os.path.join(DATA_DIR, "docks.json"))
 EXTENSIONS_FILE = _path("extensions",
                         os.path.join(DATA_DIR, "extensions.conf"))
+AUTOSTART_FILE = _path("autostart", os.path.join(DATA_DIR, "autostart.json"))
+# Global monitor layout (bug fix: display settings used to be per-theme).
+# The .conf is hyprland-sourceable keywords; the .json keeps the full state
+# snapshots so the layout can be re-applied through hl.monitor eval too.
+MONITORS_FILE = _path("monitors", os.path.join(DATA_DIR, "monitors.conf"))
+MONITORS_JSON = _path("monitors_json",
+                      os.path.join(DATA_DIR, "monitors.json"))
 THUMB_CACHE = _path("cache", os.path.join(CACHE_HOME, "hyprset", "thumbs"))
+
+# Wallpapers live outside the themes tree; the picker scans these unless the
+# user saved their own list (wallpaper-dirs.conf, one directory per line).
+WALLPAPER_DIRS_FILE = _path("wallpaper_dirs",
+                            os.path.join(DATA_DIR, "wallpaper-dirs.conf"))
+DEFAULT_WALLPAPER_DIRS = (os.path.join(HOME, "Pictures", "Wallpapers"),
+                          os.path.join(HOME, "Videos", "Wallpapers"))
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 VIDEO_EXT = (".mp4", ".webm", ".mkv", ".gif")
 
 # Display order + subtitle flavor; anything on disk but not listed still shows.
 KNOWN = {
+    "default":   "Your original setup",
+    "hyprset":   "Hyprset",
     "windows":   "Windows 11",
     "macos":     "macOS",
     "gnome":     "GNOME",
