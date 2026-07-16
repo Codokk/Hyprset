@@ -10,7 +10,9 @@ GTK-free: the CLI runs this at login before any GUI exists.
 """
 
 
-from .paths import AUTOSTART_FILE
+import os
+
+from .paths import AUTOSTART_FILE, DEFAULTS_FILE, LAUNCH_ONCE_FILE
 from .shell import hypr_env, read_json, spawn, write_json
 
 
@@ -38,4 +40,17 @@ def run_all() -> int:
         if e["enabled"]:
             spawn(["sh", "-c", e["command"]], env)
             count += 1
+    _launch_once(env)
     return count
+
+
+def _launch_once(env: dict):
+    """First login after a package install: open the settings app so
+    onboarding greets the user — once. The stamp comes from firstrun's
+    firstboot check; skip the launch when the wizard already ran."""
+    try:
+        os.remove(LAUNCH_ONCE_FILE)
+    except OSError:
+        return
+    if not os.path.exists(DEFAULTS_FILE):
+        spawn(["hyprset"], env)

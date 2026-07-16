@@ -58,6 +58,9 @@ DOCKS_FILE = _path("docks", os.path.join(DATA_DIR, "docks.json"))
 EXTENSIONS_FILE = _path("extensions",
                         os.path.join(DATA_DIR, "extensions.conf"))
 AUTOSTART_FILE = _path("autostart", os.path.join(DATA_DIR, "autostart.json"))
+# One-shot stamp: firstboot onboarding writes it; the next
+# `hyprset autostart run` opens the settings app once and removes it.
+LAUNCH_ONCE_FILE = os.path.join(DATA_DIR, ".launch-once")
 # Global monitor layout (bug fix: display settings used to be per-theme).
 # The .conf is hyprland-sourceable keywords; the .json keeps the full state
 # snapshots so the layout can be re-applied through hl.monitor eval too.

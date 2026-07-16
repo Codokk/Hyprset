@@ -33,18 +33,19 @@ paru -S hyprset   # or: yay -S hyprset
 ```
 
 Or build the packages yourself from a clone with the included
-[build.sh](build.sh), which drives the split [PKGBUILD](PKGBUILD)
-(producing both `hyprset` and the `hyprset-desktop` meta-package)
-out of tree — the repo's `src/` directory collides with makepkg's
-default `$srcdir`, so never run bare `makepkg` here:
+[build.sh](build.sh), which checks the build dependencies and drives
+the split [PKGBUILD](PKGBUILD) (producing both `hyprset` and the
+`hyprset-desktop` meta-package) out of tree — the repo's `src/`
+directory collides with makepkg's default `$srcdir`, so never run bare
+`makepkg` here:
 
 ```sh
 ./build.sh install    # build both, install hyprset
 ```
 
 Installs the `hyprset` launcher, desktop entry, and icon system-wide.
-See [docs/BUILDING.md](BUILDING.md) for the full guide (AUR, releases, the
-desktop meta-package).
+See [docs/BUILDING.md](BUILDING.md) for the full guide (AUR, releases,
+the desktop meta-package and its first-boot onboarding).
 
 ### Configuration
 

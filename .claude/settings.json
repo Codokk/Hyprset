@@ -174,14 +174,44 @@
       "Bash(python -m pip --version)",
       "Bash(python -c \"import ast; ast.parse\\(open\\('/home/cmkrist/Projects/Hyprset/src/hyprset/pages/firewall.py'\\).read\\(\\)\\)\")",
       "Bash(bash -n /home/cmkrist/Projects/Hyprset/PKGBUILD)",
-      "Bash(python -m py_compile src/hyprset/switcher.py src/hyprset/pages/datetime.py)"
+      "Bash(python -m py_compile src/hyprset/switcher.py src/hyprset/pages/datetime.py)",
+      "Bash(python test_firstrun.py)",
+      "Bash(python -m flake8 src/hyprset/firstrun.py)",
+      "Bash(python -m pycodestyle src/hyprset/firstrun.py)",
+      "Bash(echo \"flake8: $?\")",
+      "Bash(echo \"pycodestyle: $?\")",
+      "Bash(python test_firstboot.py)",
+      "Bash(bash -n build.sh)",
+      "Bash(bash -n hyprset.install)",
+      "Bash(command -v shellcheck)",
+      "Bash(shellcheck build.sh hyprset.install)",
+      "Bash(bash -n build.sh && makepkg --printsrcinfo 2>&1 | grep -E \"^pkgname|install = \" && rm -f out/*.pkg.tar.zst && ./build.sh 2>&1 | tail -5)",
+      "Bash(tar -xOf out/hyprset-desktop-1.0.0-1-any.pkg.tar.zst .INSTALL)",
+      "Bash(tar -tf out/hyprset-desktop-1.0.0-1-any.pkg.tar.zst)",
+      "Bash(tar -tf out/hyprset-1.0.0-1-any.pkg.tar.zst)",
+      "Bash(pacman -Si hyprshot)",
+      "Bash(pacman -Si hyprshutdown)",
+      "Bash(pacman -Si thunar)",
+      "Bash(pacman -Ql hyprpolkitagent)",
+      "Bash(grep -v '/$')",
+      "Bash(git -C /home/cmkrist/Projects/Hyprset log --oneline -3)",
+      "Bash(git -C /home/cmkrist/Projects/Hyprset diff --stat HEAD)",
+      "Bash(python -m py_compile src/hyprset/firstrun.py src/hyprset/cli.py src/hyprset/pages/autostart.py)",
+      "Bash(bash -n PKGBUILD)",
+      "Bash(bash -n hyprset-desktop.install)",
+      "Bash(sh -n data/session/hyprset-session)",
+      "Bash(command -v luac)",
+      "Bash(systemctl --user list-unit-files hyprpolkitagent.service)",
+      "Bash(sed -i 's|REPLACED|__TRACKED_VAR__/fakehome|g' stub.lua)",
+      "Bash(lua -e 'dofile\\(\"stub.lua\"\\); dofile\\(\"/home/cmkrist/Projects/Hyprset/data/hypr/theme-loader.lua\"\\); print\\(\"theme loaded: \" .. tostring\\(LOADED\\)\\)')"
     ],
     "additionalDirectories": [
       "/tmp/claude-1000/-home-cmkrist-Projects-Hyprset/2aa7c916-d75d-448a-a3d6-7d99f118c447/scratchpad",
       "/home/cmkrist/.config/hypr/techeron",
       "/home/cmkrist/.config/techos/config/hypr/techeron",
       "/tmp/claude-1000/-home-cmkrist-Projects-Hyprset/14b6ddb8-5366-4bfa-acf9-b51e04119a67/scratchpad",
-      "/home/cmkrist/Projects/Hyprset/.claude/skills/fresh-install-test/scripts"
+      "/home/cmkrist/Projects/Hyprset/.claude/skills/fresh-install-test/scripts",
+      "/home/cmkrist/Projects/Hyprset/out"
     ]
   }
 }
