@@ -15,7 +15,7 @@ except OSError:
     pass
 
 import gi
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
