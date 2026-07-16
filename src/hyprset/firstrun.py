@@ -27,7 +27,10 @@ hooks into that config (exec-once lines in a .conf; the start hook plus
 a theme-loader dofile line appended to the bottom of a hyprland.lua),
 seed autostart.json with the installed desktop basics (the polkit auth
 agent, hyprpaper, waybar, swaync), and stamp the settings app to open
-once at the next login.
+once at the next login. Installing the starter config on a virgin box
+triggers the same onboarding even when the tag is already gone (an
+earlier invocation in the wrong context can eat it), so first contact
+self-heals.
 
 Everything here is idempotent, GTK-free and best-effort: a read-only
 /usr/share or a weird $HOME must never stop the app from launching.
@@ -298,6 +301,10 @@ pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
 
 def _consume_firstboot_tag() -> bool:
     """True exactly once per package install."""
+    if os.geteuid() == 0:
+        # A root invocation (arch-chroot during install, a stray sudo
+        # hyprset) must not eat the real user's one-time onboarding.
+        return False
     try:
         if os.path.getsize(FIRSTBOOT_TAG) == 0:
             return False
@@ -338,12 +345,13 @@ def _add_hyprset_hooks():
         pass
 
 
-def _first_boot():
-    """One-time onboarding, armed by post_install. The fresh check keeps
-    a box that already has a desktop (hand-written conf or Lua) fully
-    untouched — there only the missing user dirs get created."""
+def _first_boot(fresh: bool):
+    """One-time onboarding. `fresh` is the compositor state from before
+    the starter config landed; a box that already has a desktop
+    (hand-written conf or Lua) stays fully untouched — there only the
+    missing user dirs get created."""
     _seed_user_dirs()
-    if not _fresh_compositor():
+    if not fresh:
         return
     _disable_autogen_warning()
     _add_hyprset_hooks()
@@ -366,19 +374,20 @@ def _seed_theme_loader(share: str):
         shutil.copy(src, dst)
 
 
-def _seed_hyprland_conf(share: str):
+def _seed_hyprland_conf(share: str) -> bool:
     """Give a compositor with no config at all the starter hyprland.conf.
     A Lua-config setup (hyprland.lua) counts as configured — never touch
-    it."""
+    it. True when the starter was actually installed."""
     starter = os.path.join(share, "hypr", "hyprland.conf")
     hypr_dir = os.path.join(CONFIG_HOME, "hypr")
     if not os.path.isfile(starter):
-        return
+        return False
     for existing in ("hyprland.conf", "hyprland.lua"):
         if os.path.exists(os.path.join(hypr_dir, existing)):
-            return
+            return False
     os.makedirs(hypr_dir, exist_ok=True)
     shutil.copy(starter, os.path.join(hypr_dir, "hyprland.conf"))
+    return True
 
 
 def ensure_seeded():
@@ -394,11 +403,18 @@ def ensure_seeded():
             _seed_wallpapers(share)
         _seed_active()
         _seed_theme_loader(share)
-        # Before _seed_hyprland_conf: freshness must judge the config
-        # state the user actually had, not the starter we're about to
-        # install (which the firstboot path relies on for its hooks).
-        if _consume_firstboot_tag():
-            _first_boot()
-        _seed_hyprland_conf(share)
+        # Freshness must judge the config state the user actually had,
+        # not the starter we're about to install (which the firstboot
+        # path relies on for its hooks).
+        fresh = _fresh_compositor()
+        armed = _consume_firstboot_tag()
+        seeded = _seed_hyprland_conf(share)
+        # The tag arms onboarding once per install, but it's one shared
+        # /var/lib file — an earlier invocation in the wrong context (a
+        # previous login, some script) may have eaten it. Landing the
+        # starter config on a virgin box is just as authoritative a
+        # first-contact signal, so onboarding self-heals there.
+        if armed or (fresh and seeded):
+            _first_boot(fresh)
     except OSError:
         pass

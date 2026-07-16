@@ -7,4 +7,9 @@
 # seeding, XDG user dirs, settings app once at login) runs with no
 # manual step. On an already-configured box `hyprset seed` no-ops fast.
 hyprset seed
+# Hyprland ≥ 0.51 wants to run under its start-hyprland watchdog and
+# warns when exec'd directly; fall back to the bare binary elsewhere.
+if command -v start-hyprland >/dev/null 2>&1; then
+    exec start-hyprland -- "$@"
+fi
 exec Hyprland "$@"

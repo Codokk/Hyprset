@@ -6,8 +6,14 @@ outright in a managed conf file sourced from hyprland.conf. Additions
 apply instantly via `hyprctl keyword windowrule`; removals rewrite the
 file and land on the next reload (there is no "unrule" keyword).
 
-Classic parser only: the Lua fork routes rules through themes, so there
-the page is a pointer, same as custom keybinds.
+Rules use the Hyprland ≥ 0.51 field/value shape ("float true",
+"match:class ^(kitty)$"); files written by older Hyprsets in the bare
+flag / "class:" shape are migrated on first read so a stale managed
+file can't fail the whole config load.
+
+Classic parser only: the Lua config routes rules through themes
+(hl.window_rule in hypr-conf.lua), so there the page is a pointer, same
+as custom keybinds.
 """
 
 import json
@@ -27,27 +33,62 @@ RULES_FILE = os.path.join(CONFIG_HOME, "hypr", "hyprset-windowrules.conf")
 # (label, rule text, value hint) — value hint None means the rule is
 # complete as-is; otherwise the dialog's value entry fills the "…".
 RULES = [
-    ("Float", "float", None),
-    ("Tile", "tile", None),
-    ("Pin to all workspaces", "pin", None),
-    ("Fullscreen", "fullscreen", None),
-    ("Maximize", "maximize", None),
-    ("Center on screen", "center", None),
-    ("No border", "noborder", None),
-    ("No shadow", "noshadow", None),
-    ("No blur", "noblur", None),
-    ("Keep screen awake", "idleinhibit always", None),
+    ("Float", "float true", None),
+    ("Tile", "tile true", None),
+    ("Pin to all workspaces", "pin true", None),
+    ("Fullscreen", "fullscreen true", None),
+    ("Maximize", "maximize true", None),
+    ("Center on screen", "center true", None),
+    ("No border", "border_size 0", None),
+    ("No shadow", "no_shadow true", None),
+    ("No blur", "no_blur true", None),
+    ("Keep screen awake", "idle_inhibit always", None),
     ("Opacity…", "opacity", "0.0 – 1.0, e.g. 0.9"),
     ("Open on workspace…", "workspace", "number or name:web"),
     ("Size…", "size", "e.g. 800 600"),
-    ("Custom rule…", "", "any windowrule, e.g. bordercolor rgb(ff0000)"),
+    ("Custom rule…", "", "any windowrule, e.g. border_color rgb(ff0000)"),
 ]
+
+# Pre-0.51 rule spellings → today's field/value form, for migrating
+# managed files written before the Hyprland windowrule rework. Flags
+# only fire on a bare rule (an already-migrated "float true" must not
+# grow another "true"); field renames fire on the name alone.
+_FLAG_RENAMES = {
+    "float": "float true", "tile": "tile true", "pin": "pin true",
+    "fullscreen": "fullscreen true", "maximize": "maximize true",
+    "center": "center true", "noborder": "border_size 0",
+    "noshadow": "no_shadow true", "noblur": "no_blur true",
+    "nofocus": "no_focus true",
+}
+_FIELD_RENAMES = {
+    "idleinhibit": "idle_inhibit", "bordercolor": "border_color",
+    "suppressevent": "suppress_event",
+}
+
+
+def _normalize(rule: str, matcher: str) -> tuple:
+    head, _, rest = rule.partition(" ")
+    rest = rest.strip()
+    if not rest and head in _FLAG_RENAMES:
+        rule = _FLAG_RENAMES[head]
+    else:
+        rule = " ".join(filter(None, (_FIELD_RENAMES.get(head, head),
+                                      rest)))
+    # Only at the start or right after a separating comma — never inside
+    # a matcher regex, which can itself contain "," and ":".
+    matcher = re.sub(r"(^|,\s*)(class|title):", r"\1match:\2 ", matcher)
+    return rule, matcher
 
 
 def read_rules() -> list:
-    """[(rule, matcher)] from the managed file."""
-    return read_managed_conf(
+    """[(rule, matcher)] from the managed file, migrating any old-syntax
+    lines — and the file itself — as a side effect."""
+    stored = read_managed_conf(
         RULES_FILE, r"^windowrule\s*=\s*([^,]+),\s*(.+)$")
+    rules = [_normalize(rule, matcher) for rule, matcher in stored]
+    if rules != stored:
+        write_rules(rules)
+    return rules
 
 
 def write_rules(rules: list):
@@ -171,9 +212,9 @@ class WindowRulesPage(Gtk.Box):
                 rule = f"{rule} {value}".strip()
             matcher = []
             if class_row.get_text().strip():
-                matcher.append(f"class:{class_row.get_text().strip()}")
+                matcher.append(f"match:class {class_row.get_text().strip()}")
             if title_row.get_text().strip():
-                matcher.append(f"title:{title_row.get_text().strip()}")
+                matcher.append(f"match:title {title_row.get_text().strip()}")
             if not matcher:
                 self.win.toast("Match on a class or a title")
                 return

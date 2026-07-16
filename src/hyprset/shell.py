@@ -141,6 +141,37 @@ def hypr_env() -> dict:
     return env
 
 
+def _write_hyprpaper_conf(path: str):
+    """Persist the wallpaper in hyprpaper.conf so a restarting hyprpaper
+    (next login, crash) comes back showing it before any IPC runs."""
+    config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    conf = os.path.join(config_home, "hypr", "hyprpaper.conf")
+    backup_once(conf)
+    atomic_write(conf,
+                 "# Managed by Hyprset — rewritten on every wallpaper "
+                 "change.\n"
+                 "splash = false\n"
+                 f"preload = {path}\n"
+                 f"wallpaper = , {path}\n")
+
+
+def _ensure_hyprpaper(env: dict) -> bool:
+    """hyprpaper up and its IPC answering — start it when missing (a
+    fresh box, a crashed daemon) and ride out the startup race at login,
+    where the theme switch runs in parallel with the autostarts."""
+    if sh(["pgrep", "-x", "hyprpaper"]).returncode != 0:
+        if shutil.which("hyprpaper") is None:
+            return False
+        spawn(["hyprpaper"], env)
+    for _ in range(25):
+        if sh(["hyprctl", "hyprpaper", "listactive"],
+              env=env).returncode == 0:
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def apply_wallpaper(path: str, animated: bool, env=None):
     """Apply one wallpaper to the running session. Blocking (mpvpaper
     needs a beat after the pkill; matugen takes around a second)."""
@@ -151,13 +182,16 @@ def apply_wallpaper(path: str, animated: bool, env=None):
         time.sleep(0.3)
         spawn(["mpvpaper", "*", path, "--mpvpaper-opts=loop"], env)
         return
-    try:
-        monitors = [m["name"] for m in json.loads(
-            sh(["hyprctl", "-j", "monitors"], env=env).stdout)]
-    except (json.JSONDecodeError, KeyError, TypeError):
-        monitors = []
-    for mon in monitors:
-        sh(["hyprctl", "hyprpaper", "wallpaper", f"{mon},{path}"], env=env)
+    _write_hyprpaper_conf(path)
+    if _ensure_hyprpaper(env):
+        try:
+            monitors = [m["name"] for m in json.loads(
+                sh(["hyprctl", "-j", "monitors"], env=env).stdout)]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            monitors = []
+        for mon in monitors:
+            sh(["hyprctl", "hyprpaper", "wallpaper", f"{mon},{path}"],
+               env=env)
     # Material You palette from the wallpaper (matugen can't sample video,
     # so animated wallpapers skip this); kitty live-reloads on SIGUSR1.
     sh(["matugen", "image", path, "--mode", "dark",

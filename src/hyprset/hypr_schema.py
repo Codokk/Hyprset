@@ -83,7 +83,6 @@ LAYOUT_SCHEMA = [
         ("dwindle:preserve_split",         "Preserve split",         "Keep the split direction when windows close", "bool", None),
         ("dwindle:smart_split",            "Smart split",            "Split direction from the cursor's position in the window", "bool", None),
         ("dwindle:split_width_multiplier", "Split width multiplier", "Bias for the first split's size", "float", (0.1, 3.0, 0.05)),
-        ("dwindle:pseudotile",             "Pseudotiling",           "Pseudotiled windows keep their floating size", "bool", None),
     ]),
     ("Master", "One master window plus a stack of slaves", [
         ("master:new_status",  "New window role", "Where newly opened windows go", "combo", ["master", "slave", "inherit"]),

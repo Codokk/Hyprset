@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Hyprset
+Name=Hyprland (Hyprset)
 Comment=Hyprland desktop managed by Hyprset
 Exec=hyprset-session
 Type=Application
