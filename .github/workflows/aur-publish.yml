@@ -1,0 +1,53 @@
+# Publish the split package (hyprset + hyprset-desktop, pkgbase=hyprset)
+# to the AUR on every version tag. This automates the manual steps in
+# "Publishing to the AUR" (docs/BUILDING.md): pin pkgver literally, run
+# updpkgsums against the tag's tarball, regenerate .SRCINFO, and push
+# PKGBUILD + hyprset-desktop.install + .SRCINFO to the AUR repo.
+#
+# Needs one repository secret: AUR_SSH_PRIVATE_KEY — an SSH private key
+# whose public half is registered on the AUR account that owns the
+# `hyprset` package base.
+name: Publish to AUR
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  aur-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The tracked PKGBUILD computes pkgver with a sed over
+      # src/hyprset/__init__.py, which doesn't exist on an AUR builder at
+      # parse time. Pin it to the tag, and refuse a tag that doesn't
+      # match __version__ — that tarball would build the wrong version.
+      - name: Pin pkgver to the tag
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          src_ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/hyprset/__init__.py)
+          if [ "$ver" != "$src_ver" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match __version__ = ${src_ver} in src/hyprset/__init__.py" >&2
+            exit 1
+          fi
+          sed -i "s/^pkgver=.*/pkgver=$ver/" PKGBUILD
+          grep '^pkgver=' PKGBUILD
+
+      # updpkgsums downloads the tag's GitHub tarball and replaces the
+      # tracked 'SKIP' with its real sha256, which doubles as a check
+      # that the release tarball actually exists. `test` stays off: its
+      # --nodeps makepkg can't build the wheel (no makedepends), and a
+      # full dependency install would pull the entire desktop stack.
+      - name: Publish to the AUR
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: hyprset
+          pkgbuild: ./PKGBUILD
+          assets: hyprset-desktop.install
+          updpkgsums: true
+          test: false
+          commit_username: cmkrist
+          commit_email: codokk101@gmail.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: ${{ github.ref_name }}

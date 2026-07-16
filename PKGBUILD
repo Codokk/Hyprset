@@ -13,9 +13,11 @@
 # the repo's real Python source directory. Always set BUILDDIR to a
 # temp directory (build.sh does this for you).
 #
-# AUR: push this file as PKGBUILD together with hyprset-desktop.install
-# and .SRCINFO. Before pushing, set pkgver literally and run updpkgsums
-# — see "Building for the AUR" in BUILDING.md.
+# AUR: published automatically on tag push by
+# .github/workflows/aur-publish.yml — it pins pkgver literally, runs
+# updpkgsums, regenerates .SRCINFO, and pushes this file together with
+# hyprset-desktop.install. See "Publishing to the AUR" in BUILDING.md
+# (including the manual steps for tag-less pkgrel bumps).
 
 pkgbase=hyprset
 pkgname=('hyprset' 'hyprset-desktop')

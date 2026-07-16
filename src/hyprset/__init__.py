@@ -15,16 +15,7 @@ except OSError:
     pass
 
 import gi
-# Single source of truth
-__version__ = "1.1.1"
-# 0.0.0 — Initial commit (TechOS Scripts)
-# 0.1.0 — GUI implementation (GTK 4 + libadwaita 1)
-# 0.2.0 — Transition from TechOS to Hyprset
-# 0.2.1 — Performance Optimizations
-# 0.2.2 — Remove unnecesary dependencies, focus on reusable components and modularity
-# 0.2.3 — nwg-displays overhaul, fixing display snapping and overlays.
-# 0.3.0 — Add Keybinding Support
-# 0.4.0 — Add Keybinding Support
+__version__ = "1.1.2"
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")

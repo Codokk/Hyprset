@@ -59,31 +59,43 @@ sudo pacman -U hyprset-<version>-*.pkg.tar.zst   # add hyprset-desktop-… if wa
 (Avoid `makepkg -i` unless you want *both* packages installed —
 `hyprset-desktop` pulls the entire desktop stack.)
 
-## Building for the AUR
+## Publishing to the AUR
 
 One AUR repo (`hyprset`) carries the split package and provides both
 `hyprset` and `hyprset-desktop`. The repo needs three files: `PKGBUILD`,
-`hyprset-desktop.install`, and `.SRCINFO`. To publish a release:
+`hyprset-desktop.install`, and `.SRCINFO`.
 
-1. Bump `__version__` in `src/hyprset/__init__.py`, commit, tag
-   `v<version>`, push the tag — GitHub serves the tarball the PKGBUILD
-   downloads.
-2. **Set `pkgver=<version>` literally in the PKGBUILD.** The tracked
-   file computes it with `sed` from `__init__.py`, which only works
-   inside this repo — on an AUR builder's machine that file doesn't
-   exist at parse time and the version comes out empty.
-3. Fill in the real checksum: `updpkgsums` (replaces the `SKIP`).
-4. Regenerate metadata and push to the AUR repo:
+Publishing is automated: pushing a version tag runs
+`.github/workflows/aur-publish.yml`, so a release is just
 
-   ```sh
-   makepkg --printsrcinfo > .SRCINFO
-   git add PKGBUILD hyprset-desktop.install .SRCINFO
-   git commit -m "v<version>" && git push
-   ```
+1. Bump `__version__` in `src/hyprset/__init__.py`, commit.
+2. Tag `v<version>` and push the tag — GitHub serves the tarball the
+   PKGBUILD downloads, and the workflow does the rest.
+
+The workflow refuses a tag that doesn't match `__version__`, then
+performs the old manual steps: it **sets `pkgver=<version>` literally**
+(the tracked PKGBUILD computes it with `sed` from `__init__.py`, which
+only resolves inside this repo — on an AUR builder that file doesn't
+exist at parse time and the version comes out empty), replaces the
+`SKIP` checksum via `updpkgsums`, regenerates `.SRCINFO` with
+`makepkg --printsrcinfo`, and pushes all three files to the AUR as a
+`v<version>` commit. It authenticates with the `AUR_SSH_PRIVATE_KEY`
+repository secret — an SSH private key whose public half is registered
+on the AUR account owning the `hyprset` package base.
 
 Because the packages are split from one base, they share `pkgver` and
 `pkgrel`: a change that only touches the meta-package's dependency list
-or `.install` script is a `pkgrel` bump.
+or `.install` script is a `pkgrel` bump. A pkgrel-only bump has no new
+tag, so it's the one case still pushed by hand:
+
+```sh
+# in a clone of ssh://aur@aur.archlinux.org/hyprset.git, after copying
+# in the updated PKGBUILD (pkgver set literally, pkgrel bumped,
+# checksum filled via updpkgsums) and hyprset-desktop.install:
+makepkg --printsrcinfo > .SRCINFO
+git add PKGBUILD hyprset-desktop.install .SRCINFO
+git commit -m "v<version>-<pkgrel>" && git push
+```
 
 There is no tracked VCS (`-git`) variant anymore. If a `hyprset-git`
 AUR package is ever wanted, it lives only in its own AUR repo as a copy
